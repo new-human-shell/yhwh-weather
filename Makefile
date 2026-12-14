@@ -5,3 +5,7 @@ build:
 
 check:
 	./gradlew lintDebug
+
+
+.PHONY: db
+db: ; @cat -- README.md
