@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Weather tools</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="workshop.css">
+</head>
+<body>
+<main id="agent-home">
+  <header><span id="app-name"></span><button type="button" id="agent-done">Forecast</button></header>
+  <h1>Weather tools</h1>
+  <div id="applied" role="status"></div>
+  <p id="effective"></p>
+  <div data-workshop="home"></div>
+  <button type="button" id="agent-connect">Connect agent</button>
+</main>
+<script src="workshop.js"></script>
+<script src="native-agent.js"></script>
+<script src="start.js"></script>
+</body></html>

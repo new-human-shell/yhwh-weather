@@ -25,8 +25,8 @@ final class Weather {
         }
 
         String detail() {
-            return region.isBlank() || region.equals(city) || region.equals(country) ? country
-                : country.isBlank() ? region : region + ", " + country;
+            return region.trim().isEmpty() || region.equals(city) || region.equals(country) ? country
+                : country.trim().isEmpty() ? region : region + ", " + country;
         }
 
         JSONObject json() throws JSONException {
@@ -82,7 +82,7 @@ final class Weather {
         JSONArray codes = hourly.getJSONArray("weather_code");
         JSONArray rain = hourly.getJSONArray("precipitation_probability");
         List<Hour> hours = new ArrayList<>();
-        for (int i = 0; i < times.length() && hours.size() < 8; i++) {
+        for (int i = 0; i < times.length() && hours.size() < 24; i++) {
             LocalDateTime time = LocalDateTime.parse(times.getString(i));
             if (time.isBefore(now)) continue;
             hours.add(new Hour(time, temperatures.optDouble(i), rain.optInt(i, -1), codes.optInt(i, -1)));

@@ -1,0 +1,973 @@
+/* Agent workshop. Installed definitions are data. No generated source, arbitrary
+ * selectors, account data, or native calls are exposed to a definition. */
+window.Workshop=(()=>{
+'use strict';
+const own=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k);
+const object=o=>!!o&&typeof o==='object'&&!Array.isArray(o);
+const clone=x=>JSON.parse(JSON.stringify(x));
+const bytes=x=>new TextEncoder().encode(x).length;
+const id=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),v=>v.toString(16).padStart(8,'0')).join('');
+const check=(ok,message)=>{if(!ok)throw Error(message||'That definition is incomplete.')};
+const string=(v,max=80)=>typeof v==='string'&&!!v.trim()&&v.length<=max&&!/[\x00-\x08\x0b-\x1f\u202a-\u202e\u2066-\u2069]/.test(v);
+const color=v=>typeof v==='string'&&/^#[\da-f]{6}$/i.test(v);
+const number=n=>Number.isFinite(n)&&Math.abs(n)<=1e12;
+const bounded=n=>number(n)?n:0;
+const fmt=n=>String(Math.round(bounded(n)*10000)/10000);
+function fields(o,names){
+  check(object(o),'Expected a JSON object.');
+  for(const k of Object.keys(o))check(names.split(' ').includes(k),'Unsupported field “'+k.slice(0,35)+'”.');
+}
+function conforms(value,spec){
+  if(Array.isArray(spec))return spec.includes(value);
+  if(typeof spec==='string'&&own(cfg.check,spec))return cfg.check[spec](value);
+  if(spec==='color')return color(value);
+  if(spec==='symbols')return typeof value==='string'&&Array.from(value).length>=1&&Array.from(value).length<=10&&!/[\s\p{C}\p{M}]/u.test(value);
+  return object(spec)&&number(value)&&value>=spec.min&&value<=spec.max;
+}
+const ops={
+  '+':(a,b)=>a+b,'-':(a,b)=>a-b,'*':(a,b)=>a*b,'/':(a,b)=>b?a/b:0,'%':(a,b)=>b?a%b:0,
+  min:(a,b)=>Math.min(a,b),max:(a,b)=>Math.max(a,b),abs:a=>Math.abs(a),round:a=>Math.round(a),ceil:a=>Math.ceil(a),floor:a=>Math.floor(a),
+  '>':(a,b)=>+(a>b),'<':(a,b)=>+(a<b),'=':(a,b)=>+(a===b),'!=':(a,b)=>+(a!==b),'>=':(a,b)=>+(a>=b),'<=':(a,b)=>+(a<=b),
+  and:(a,b)=>+(!!a&&!!b),or:(a,b)=>+(!!a||!!b),not:a=>+!a,if:(a,b,c)=>a?b:c
+};
+let cfg,key,items=[],undo=null,dialog,pending='',draft=null,editing='',importing=null,account=null,
+    selected=-1,online=false,lastModel='',loadProblem='',family,loom;
+const inputs=['number','stepper','check','slider','note','list'];
+const numeric=b=>inputs.includes(b.type)&&b.type!=='note'&&b.type!=='list';
+/* mini-programs v1 */
+// A program is an expression tree with a persistent private store. No generated
+// code, network, native bridge calls or ambient JavaScript names are evaluated.
+const Mini=(()=>{
+ const require=(ok,msg='Check the program definition.')=>{if(!ok)throw Error(msg)};
+ const dict=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+ const has=(v,k)=>v!=null&&Object.prototype.hasOwnProperty.call(v,k);
+ const key=k=>typeof k==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(k)&&!(k in {})&&!['item','index','step'].includes(k);
+ const atom=x=>typeof x==='string'||typeof x==='boolean'||typeof x==='number';
+ const str=x=>atom(x)?String(x).slice(0,4000):'';
+ const num=x=>atom(x)&&Number.isFinite(Number(x))?Number(x):0;
+ const list=x=>Array.isArray(x)?x:[];
+ const size=x=>Array.isArray(x)?x.length:str(x).length;
+ function value(x){
+   let budget=5000;
+   function walk(n,d){
+    require(--budget>=0&&d<=10,'Use smaller records.');
+    if(typeof n==='string')require(n.length<=4000,'Shorten this text.');
+    else if(typeof n==='number')require(Number.isFinite(n)&&Math.abs(n)<1e15,'This number is out of range.');
+    else if(Array.isArray(n)){require(n.length<=400,'This list is full.');for(const v of n)walk(v,d+1)}
+    else if(dict(n)){for(const [k,v] of Object.entries(n)){require(key(k),'Check record field names.');walk(v,d+1)}}
+    else require(typeof n==='boolean');
+   }
+   walk(x,0);require(JSON.stringify(x).length<=48000,'Use less than 48,000 characters per program.');return x;
+ }
+ function restore(b,data){
+   const out={};
+   for(const [k,v] of Object.entries(b.init)){
+    const x=dict(data)&&has(data,k)?data[k]:v;
+    out[k]=typeof x===typeof v&&Array.isArray(x)===Array.isArray(v)?x:v;
+   }
+   return value(out);
+ }
+ const arity={
+   '+':2,'-':2,'*':2,'/':2,'%':2,min:2,max:2,abs:1,round:1,ceil:1,floor:1,
+   '<':2,'>':2,'<=':2,'>=':2,'=':2,'!=':2,and:2,or:2,not:1,if:3,
+   cat:-1,len:1,trim:1,upper:1,lower:1,number:1,contains:2,split:2,join:2,
+   list:-1,get:2,at:2,append:2,remove:2,replace:3,put:3,slice:3,
+   map:2,filter:2,sum:1,range:1,reverse:1,sort:1,now:0,date:0,random:0,literal:1
+ };
+ const types='text heading input number check choice button group row each meter bars'.split(' ');
+ function validate(b){
+  fields(b,'type key init view wide');
+  require(key(b.key)&&dict(b.init)&&Object.keys(b.init).length<=64,'Give this program a key and initial values.');
+  value(b.init);
+  let remaining=1900;
+  function expr(e,d=0){
+   require(--remaining>0&&d<22,'Simplify this program.');
+   if(atom(e)){
+    if(typeof e==='string'&&/^\$\w+$/.test(e)){
+     const k=e.slice(1);
+     require(has(b.init,k)||has(cfg.metrics,k)||['item','index','step'].includes(k),'Unknown variable '+e);
+    }
+    return;
+   }
+   if(dict(e)){for(const [k,x] of Object.entries(e)){require(key(k));expr(x,d+1)}return}
+   require(Array.isArray(e)&&typeof e[0]==='string'&&has(arity,e[0]),'Unknown formula. Use ["list"] for an empty list.');
+   const n=arity[e[0]];
+   require(n<0||e.length===n+1,'Check the arguments for '+e[0]+'.');
+   if(e[0]==='literal'){value(e[1]);return}
+   for(let i=1;i<e.length;i++)expr(e[i],d+1);
+  }
+  function patch(p){
+   require(dict(p)&&Object.keys(p).length,'Specify the values to change.');
+   for(const [k,e] of Object.entries(p)){require(has(b.init,k),'Declare '+k+' in init.');expr(e)}
+  }
+  function view(nodes,depth){
+    require(depth<=6&&Array.isArray(nodes)&&nodes.length>0&&nodes.length<=60);
+    for(const n of nodes){
+     require(--remaining>0&&dict(n)&&types.includes(n.type),'Check the program view.');
+     const t=n.type;
+     fields(n,'type show color background size '+({text:'text',heading:'text',button:'label set steps repeat until disabled',input:'label key',number:'label key',choice:'label key choices',check:'label key',each:'items view',row:'view',group:'view',meter:'label value max',bars:'label values'})[t]);
+     if(n.size!==undefined)require(Number.isInteger(n.size)&&n.size>=10&&n.size<=52);
+     for(const k of ['color','background'])if(has(n,k))require(color(n[k]));
+     for(const k of ['show','disabled','repeat','until'])if(has(n,k))expr(n[k]);
+     if(t==='heading'||t==='text')expr(n.text);
+     else if(['each','row','group'].includes(t)){
+       if(t==='each')expr(n.items);
+       view(n.view,depth+1);
+     }else{
+       expr(n.label);
+       if(t==='button'){
+        require(!!n.set!==!!n.steps,'Use set or steps on a button.');
+        const ps=n.steps||[n.set];require(Array.isArray(ps)&&ps.length&&ps.length<=24);
+        ps.forEach(patch);
+       }else if(t==='meter'){expr(n.value);expr(n.max)}
+       else if(t==='bars')expr(n.values);
+       else{
+        require(has(b.init,n.key)&&atom(b.init[n.key]),'Bind the field to an initial value.');
+        if(t==='choice')require(Array.isArray(n.choices)&&n.choices.length>0&&n.choices.length<=60&&n.choices.every(x=>typeof x==='string'));
+       }
+     }
+    }
+  }
+  view(b.view,0);
+ }
+ // The evaluator's budget is shared across nested expressions and all rows.
+ function evaluator(state,metrics){
+  let budget=36000,space=160000;
+  function inner(e,local={}){
+   require(--budget>0,'This calculation needs too many steps.');
+   if(typeof e==='string'&&/^\$\w+$/.test(e)){
+    const k=e.slice(1);
+    return has(local,k)?local[k]:has(state,k)?state[k]:has(metrics,k)&&typeof metrics[k]==='number'?metrics[k]:0;
+   }
+   if(atom(e))return e;
+   if(dict(e))return Object.fromEntries(Object.entries(e).map(([k,v])=>[k,run(v,local)]));
+   const op=e[0],arg=i=>run(e[i],local);
+   if(op==='literal')return e[1];
+   if(op==='if')return arg(1)?arg(2):arg(3);
+   if(op==='and')return Boolean(arg(1)&&arg(2));
+   if(op==='or')return Boolean(arg(1)||arg(2));
+   const a=e.length>1?arg(1):0;
+   if(op==='map'||op==='filter')return list(a)[op]((item,index)=>run(e[2],{...local,item,index}));
+   const b=e.length>2?arg(2):0,c=e.length>3?arg(3):0;
+   switch(op){
+    case '+':return num(a)+num(b);case '-':return num(a)-num(b);case '*':return num(a)*num(b);
+    case '/':return num(b)?num(a)/num(b):0;case '%':return num(b)?num(a)%num(b):0;
+    case 'min':case 'max':return Math[op](num(a),num(b));
+    case 'abs':case 'floor':case 'round':case 'ceil':return Math[op](num(a));
+    case '=':return a===b;case '!=':return a!==b;case '>':return a>b;case '<':return a<b;
+    case '>=':return a>=b;case '<=':return a<=b;case 'not':return !a;
+    case 'number':return num(a);case 'trim':return str(a).trim();case 'len':return size(a);
+    case 'upper':return str(a).toUpperCase();case 'lower':return str(a).toLowerCase();
+    case 'contains':return Array.isArray(a)?a.includes(b):str(a).includes(str(b));
+    case 'split':return str(a).split(str(b),400);case 'join':return list(a).map(str).join(str(b).slice(0,32)).slice(0,4000);
+    case 'list':case 'cat':{
+     const vals=[a,b,c].slice(0,e.length-1);
+     for(let i=4;i<e.length;i++)vals.push(arg(i));
+     return op==='cat'?vals.map(str).join('').slice(0,4000):vals;
+    }
+    case 'range':return Array.from({length:Math.max(0,Math.min(400,num(a)))},(_,i)=>i);
+    case 'at':case 'get':return has(a,b)&&!(b in {})?a[b]:'';
+    case 'put':require(dict(a)&&key(b));return {...a,[b]:c};
+    case 'append':return [...list(a),b];case 'remove':return list(a).filter((v,i)=>i!==num(b));
+    case 'replace':return list(a).map((v,i)=>i===num(b)?c:v);
+    case 'slice':return (Array.isArray(a)?a:str(a)).slice(num(b),num(c));
+    case 'sum':return list(a).reduce((n,x)=>n+num(x),0);
+    case 'reverse':return [...list(a)].reverse();
+    case 'sort':return [...list(a)].sort((x,y)=>typeof x==='number'?x-y:str(x).localeCompare(str(y)));
+    case 'now':return Date.now();case 'date':return new Date().toLocaleDateString();case 'random':return Math.random();
+    default:throw Error('Check the formula.');
+   }
+  }
+  function run(e,local){
+   const v=inner(e,local);space-=typeof v==='string'?v.length:Array.isArray(v)?v.length:1;
+   require(space>=0,'Use less output.');return v;
+  }
+  return run;
+ }
+ function bind(root,b,read,metrics,save){
+   let typing=false,rendering=false;
+   const fail=e=>{const n=E('div',e.message||'Review this formula.','ws-message');n.setAttribute('role','alert');root.querySelector('[role=alert]')?.remove();root.append(n)};
+   const redraw=()=>{
+    if(typing||rendering)return;
+    rendering=true;
+    try{
+     const state=read(),m=metrics()||{},run=evaluator(state,m);
+     let nodes=0;
+     const frame=E('div',null,'program-view');
+     function display(parent,view,vars={}){
+      for(const n of view){
+       require(++nodes<=800,'Limit the visible rows with slice.');
+       const ev=x=>run(x,vars);
+       if(has(n,'show')&&!ev(n.show))continue;
+       const t=n.type;
+       let el;
+       if(t==='each'){
+         const rows=list(ev(n.items));
+         for(let index=0;index<rows.length;index++)display(parent,n.view,{...vars,item:rows[index],index});
+         continue;
+       }else if(t==='group'||t==='row'){
+         el=E('div');
+         if(t==='row')Object.assign(el.style,{display:'flex',gap:'8px',alignItems:'center',flexWrap:'wrap'});
+         display(el,n.view,vars);
+       }else if(t==='text'||t==='heading'){
+         el=E(t==='heading'?'strong':'div',str(ev(n.text)));
+         Object.assign(el.style,{whiteSpace:'pre-wrap',overflowWrap:'anywhere'});
+       }else if(t==='button'){
+         el=B(str(ev(n.label)),()=>{
+          try{
+           // All steps run in an isolated copy. No partial writes on failure.
+           const next={...read()},calc=evaluator(next,metrics()||{});
+           const count=n.repeat===undefined?1:Math.floor(num(calc(n.repeat,vars)));
+           require(count>=0&&count<=512,'Choose 0 to 512 iterations.');
+           for(let step=0;step<count;step++){
+            const local={...vars,step};
+            if(has(n,'until')&&calc(n.until,local))break;
+            for(const patch of n.steps||[n.set]){
+             const diff={};
+             for(const [k,x] of Object.entries(patch)){
+               const v=calc(x,local);
+               require(typeof v===typeof b.init[k]&&Array.isArray(v)===Array.isArray(b.init[k]),'Keep the type of '+k+' consistent.');
+               diff[k]=v;
+             }
+             Object.assign(next,diff);value(next);
+            }
+           }
+           save(next);
+          }catch(e){fail(e)}
+         });
+         el.disabled=has(n,'disabled')&&!!ev(n.disabled);
+       }else if(t==='meter'||t==='bars'){
+         el=E('div');el.append(E('span',str(ev(n.label))));
+         const values=t==='meter'?[num(ev(n.value))]:list(ev(n.values)).slice(-64).map(num);
+         const max=t==='meter'?num(ev(n.max)):Math.max(1,...values);
+         const bars=E('div');
+         Object.assign(bars.style,{display:'flex',alignItems:'end',height:t==='meter'?'12px':'72px',gap:'2px',background:'var(--ws-tint)'});
+         for(const v of values){
+           const bar=E('div'),extent=Math.round(100*Math.max(0,Math.min(1,v/Math.max(.0001,max))))+'%';
+           Object.assign(bar.style,{width:t==='meter'?extent:'100%',height:t==='meter'?'100%':extent,background:n.color||'var(--ws-accent)'});
+           bars.append(bar);
+         }
+         bars.setAttribute('role','img');bars.setAttribute('aria-label',values.join(', '));el.append(bars);
+       }else{
+         const k=n.key,label=str(ev(n.label));
+         el=E('label');el.append(E('span',label));
+         const input=E(t==='choice'?'select':'input');
+         input.setAttribute('aria-label',label);
+         if(t==='choice')for(const option of n.choices)input.append(new Option(option,option));
+         else input.type=t==='check'?'checkbox':t==='number'?'number':'text';
+         if(t==='check')input.checked=!!state[k];else input.value=String(state[k]);
+         if(t==='input')input.maxLength=4000;
+         if(t==='number')input.step='any';
+         const commit=()=>{
+           try{
+            const v=t==='check'?(typeof b.init[k]==='boolean'?input.checked:+input.checked):t==='number'?num(input.value):input.value;
+            save(value({...read(),[k]:v}));
+           }catch(e){fail(e)}
+         };
+         if(t==='input'||t==='number'){
+           input.oninput=()=>{typing=true;try{commit()}finally{typing=false}};
+           input.onblur=()=>setTimeout(()=>{if(root.isConnected&&!root.contains(document.activeElement))redraw()},180);
+           input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();input.blur();redraw()}};
+         }else input.onchange=commit;
+         if(t!=='check')Object.assign(input.style,{width:'100%',display:'block'});
+         el.append(input);
+       }
+       el.style.minWidth='0';el.style.maxWidth='100%';el.style.margin='4px 0';
+       if(n.color)el.style.color=n.color;
+       if(n.size)el.style.fontSize=n.size+'px';
+       if(n.background){el.style.background=n.background;el.style.padding='8px';el.style.borderRadius='8px'}
+       parent.append(el);
+      }
+     }
+     display(frame,b.view);root.replaceChildren(frame);
+    }catch(e){fail(e)}
+    finally{rendering=false}
+   };
+   return redraw;
+ }
+ const example={title:'Scorekeeper',ask:'Build a two-player scoreboard. Let me rename the teams, track rounds, see who leads, and undo a round.',
+  tool:{place:'home',title:'Scorekeeper',blocks:[{type:'program',key:'game',init:{left:'Blue',right:'Gold',rounds:[],editing:false},view:[
+   {type:'check',key:'editing',label:'Rename teams'},
+   {type:'group',show:'$editing',view:[{type:'input',label:'Team A',key:'left'},{type:'input',label:'Team B',key:'right'}]},
+   {type:'heading',size:23,text:['cat','$left','  ',['len',['filter','$rounds',['=','$item',1]]],'  ·  ',['len',['filter','$rounds',['=','$item',-1]]],'  ','$right']},
+   {type:'text',text:['if',['=',['sum','$rounds'],0],'Tie',['cat',['if',['>',['sum','$rounds'],0],'$left','$right'],' leads']]},
+   {type:'row',view:[{type:'button',label:['cat','+1 ','$left'],set:{rounds:['append','$rounds',1]}},{type:'button',label:['cat','+1 ','$right'],set:{rounds:['append','$rounds',-1]}}]},
+   {type:'button',label:'Undo round',show:['len','$rounds'],set:{rounds:['slice','$rounds',0,-1]}},
+   {type:'each',items:['slice','$rounds',-5,400],view:[{type:'text',text:['cat','• ',['if',['=','$item',1],'$left','$right']]}]}
+  ]}]}};
+ const instructions=[
+  'For NEW functionality that needs multiple steps, records, history, screens or string logic, prefer a program block inside blocks. Do not simulate existing native actions with a program. Example {"title":"Tracker","place":"home","blocks":[{"type":"program","key":"app","init":{"entry":"","names":[]},"view":[{"type":"input","label":"Name","key":"entry"},{"type":"button","label":"Add","set":{"names":["append","$names","$entry"],"entry":""}},{"type":"each","items":"$names","view":[{"type":"text","text":"$item"},{"type":"button","label":"Remove","set":{"names":["remove","$names","$index"]}}]}]}]}.',
+  'Each program has isolated persistent init fields (numbers, booleans, text, arrays, records). Declare every variable. Identifiers start with a letter, letters/digits/_ up to 32, except index/item/step. view is a list of {type,...} nodes. Every node allows show:expr, size:10..52, color/background:#RRGGBB. text/heading need text:expr. input,number,check,choice need label:expr and key bound to string, number, boolean, string respectively. choice also needs choices:string[]. group or row takes view. each takes items:expr and view using $item,$index. meter needs label,value,max. bars needs label,values (numeric list).',
+  'button needs label:expr and set:{key:expr,...} (simultaneous update) OR steps:[{key:expr,...},...] (sequential). Optional disabled:expr, repeat:expr up to 512 and until:expr checked before each iteration, $step starts at 0. Use a page variable and groups with show to navigate. No native calls in programs. Programs run locally.',
+  'Program expressions ONLY use "$key" for variables or available numeric metrics, other strings are literal. Numbers, booleans and record objects are expressions. Arrays mean prefix operations with argument counts '+JSON.stringify(arity)+'. -1 means variadic. cat concatenates text, list constructs arrays, get(record,field), at(list,index), put(record,field,value), append(list,value), remove(list,index), replace(list,index,value), slice(list,start,end), filter/map(list,expr) with $item and $index, range(n), now in ms. Keep field types stable. Use ["list"] to reset an array. Max 400 stored rows, use slice for long views.'
+ ].join('\n');
+ return {validate,bind,restore,example,instructions};
+})();
+/* end mini-programs */
+function validate(t){
+  fields(t,'place title blocks options accent columns');
+  check(string(t.title,60)&&string(t.place)&&own(cfg.places,t.place),'Use a title and a supported screen.');
+  if(t.accent!=null)check(color(t.accent),'Use a #RRGGBB accent.');
+  if(t.columns!=null)check([1,2].includes(t.columns));
+  if(t.options!=null){
+    check(object(t.options));
+    for(const [k,v] of Object.entries(t.options))
+      check(own(cfg.options,k)&&conforms(v,cfg.options[k]),'Unsupported setting or value for “'+k.slice(0,36)+'”.');
+  }
+  if(t.blocks===undefined)t.blocks=[];
+  check(Array.isArray(t.blocks)&&t.blocks.length<=32&&(t.blocks.length||Object.keys(t.options||{}).length),'Add settings or 1–32 blocks.');
+  const keys=new Set(),stateKeys=new Set(),refs=new Set(Object.keys(cfg.metrics));
+  for(const b of t.blocks){
+    check(object(b));
+    if(inputs.includes(b.type)){
+      check(typeof b.key==='string'&&/^[a-z][a-zA-Z0-9_]{0,31}$/.test(b.key)&&!(b.key in {})&&!keys.has(b.key)&&!refs.has(b.key),'Each input needs a unique key distinct from metrics.');
+      keys.add(b.key);
+      if(numeric(b)){stateKeys.add(b.key);refs.add(b.key)}
+    }
+  }
+  let budget=500;
+  function expr(e,depth=0){
+    check(--budget>=0&&depth<=12,'That formula is too complex.');
+    if(number(e)||refs.has(e))return;
+    check(Array.isArray(e)&&typeof e[0]==='string'&&own(ops,e[0])&&ops[e[0]].length===e.length-1,'Unknown variable or invalid formula.');
+    for(let i=1;i<e.length;i++)expr(e[i],depth+1);
+  }
+  for(const b of t.blocks){
+    if(b.type==='program'){
+      check(!keys.has(b.key)&&!refs.has(b.key),'Choose a unique program key.');
+      Mini.validate(b);keys.add(b.key);continue;
+    }
+    const extras={
+      text:'text',heading:'text',value:'label unit expr',meter:'label expr max',
+      number:'label key start',stepper:'label key start step',slider:'label key start min max step',
+      check:'label key start',button:'label action args set',note:'label key',list:'label key',pixel:'label rows palette'
+    };
+    check(own(extras,b.type)&&typeof b.type==='string','Unsupported type of control.');
+    fields(b,'type when wide '+extras[b.type]);
+    if(b.when!==undefined)expr(b.when);
+    if(b.wide!==undefined)check(typeof b.wide==='boolean');
+    if(['text','heading'].includes(b.type))check(string(b.text,480),'Provide the text to show.');
+    else check(string(b.label,90),'A control needs a label.');
+    if(b.unit!==undefined)check(string(b.unit,24));
+    if(b.type==='value'||b.type==='meter')expr(b.expr);
+    if(b.type==='meter')expr(b.max);
+    if(numeric(b)){
+      if(b.start===undefined)b.start=b.type==='slider'?b.min:0;
+      if(b.type==='check'&&typeof b.start==='boolean')b.start=+b.start;
+      check(number(b.start));
+      if(b.step!==undefined)check(number(b.step)&&b.step>0);
+      if(b.type==='slider')check(number(b.min)&&number(b.max)&&b.min<b.max&&b.start>=b.min&&b.start<=b.max);
+    }
+    if(b.type==='button'){
+      if(b.action!==undefined){
+        check(!b.set&&string(b.action)&&own(cfg.actions,b.action),'Choose an available app action.');
+        const spec=cfg.actions[b.action].args||{};
+        b.args=b.args||{};
+        check(object(b.args)&&Object.keys(b.args).every(k=>own(spec,k)),'Unknown action argument.');
+        for(const [k,s] of Object.entries(spec)){
+          if(object(s)&&typeof b.args[k]!=='number')expr(b.args[k]);
+          else check(conforms(b.args[k],s),'Check the value of '+k+'.');
+        }
+      }else{
+        check(!b.args&&object(b.set)&&Object.keys(b.set).length,'A button needs an action or variables to set.');
+        for(const [k,v] of Object.entries(b.set)){check(stateKeys.has(k),'Only a local input can be updated.');expr(v)}
+      }
+    }
+    if(b.type==='pixel'){
+      check(Array.isArray(b.palette)&&b.palette.length>=1&&b.palette.length<=10&&b.palette.every(color));
+      check(Array.isArray(b.rows)&&b.rows.length>=1&&b.rows.length<=48&&b.rows.every(s=>string(s,48)&&s.length===b.rows[0].length&&Array.from(s).every(v=>v==='.'||(/[0-9]/.test(v)&&+v<b.palette.length))),'Use equal width pixel rows, digits from the palette, and dots for transparent pixels.');
+    }
+  }
+  check(JSON.stringify(t).length<=15500,'Make a smaller snippet.');
+  return t;
+}
+function calc(e,v){
+  if(number(e))return e;
+  if(typeof e==='string')return bounded(v[e]);
+  return bounded(ops[e[0]](...e.slice(1).map(x=>calc(x,v))));
+}
+function clean(b,x){
+  if(b.type==='list')return Array.isArray(x)?x.filter(z=>object(z)&&string(z.text,140)&&typeof z.done==='boolean').slice(0,100).map(({text,done})=>({text,done})):[];
+  if(b.type==='note')return typeof x==='string'?x.slice(0,2000):'';
+  if(!number(x))return b.start;
+  return b.type==='check'?+!!x:b.type==='slider'?Math.min(b.max,Math.max(b.min,x)):x;
+}
+function stateOf(tool,data){
+  const v={};
+  for(const b of tool.blocks)if(b.type==='program')v[b.key]=Mini.restore(b,data?.[b.key]);
+  for(const b of tool.blocks)if(inputs.includes(b.type))v[b.key]=clean(b,data?.[b.key]);
+  return v;
+}
+function decode(raw){
+  check(typeof raw==='string'&&bytes(raw)<=1450000,'Choose a snippet bundle under 1.45 MB.');
+  const p=JSON.parse(raw);
+  check(p?.format==='agent-snippets'&&p.version===1&&p.app===cfg.name&&Array.isArray(p.items),'Choose an exported '+cfg.name+' snippets file.');
+  check(p.items.length<=150,'This version supports 150 snippets.');
+  const seen=new Set();
+  return p.items.map(i=>{
+    fields(i,'id enabled tool states');
+    check(typeof i.id==='string'&&/^[a-f0-9]{32}$/.test(i.id)&&!seen.has(i.id)&&typeof i.enabled==='boolean'&&object(i.states),'Invalid or repeated snippet.');
+    seen.add(i.id);
+    const tool=validate(i.tool),states={};
+    for(const [k,v] of Object.entries(i.states)){
+      check(k.startsWith('@')&&k.length<260&&object(v),'Unrecognized saved value.');
+      states[k]=stateOf(tool,v);
+    }
+    return {id:i.id,enabled:i.enabled,tool,states};
+  });
+}
+function pack(all){return JSON.stringify({format:'agent-snippets',version:1,app:cfg.name,items:all})}
+function merged(all){
+  const values={};
+  for(const i of all)if(i.enabled&&i.tool.options)cfg.merge?cfg.merge(values,i.tool.options):Object.assign(values,i.tool.options);
+  return values;
+}
+function transact(next,history=true){
+  check(!loadProblem,'Resolve the stored bundle first.');
+  const raw=pack(next);
+  check(next.length<=150&&bytes(raw)<=1450000,'Out of snippet space. Export and remove unused snippets first.');
+  const old=pack(items);
+  if(history)try{localStorage.setItem(key+'.undo',old)}catch{throw Error('No room to save an undo point.')}
+  try{
+    localStorage.setItem(key,raw);
+    check(localStorage.getItem(key)===raw);
+    if(history&&cfg.apply)check(cfg.apply(merged(next))!==false,'This app could not save the new settings.');
+  }catch(e){
+    try{localStorage.setItem(key,old);if(cfg.apply)cfg.apply(merged(items))}catch{}
+    if(history)undo=items;
+    throw Error('Could not verify this change on the forecast screen. Check storage or try a smaller change.');
+  }
+  if(history)undo=items;
+  items=next;
+}
+function E(tag,text,cl){
+  const el=document.createElement(tag);
+  if(text!=null)el.textContent=text;
+  if(cl)el.className=cl;
+  return el;
+}
+function B(text,fn,cl=''){
+  const b=E('button',text,cl);b.type='button';b.onclick=fn;return b;
+}
+function safe(f){return (...args)=>{try{return f(...args)}catch(err){showError(err)}}}
+function showError(err){tell(err instanceof SyntaxError?'Check the JSON formatting.':err.message||'Unable to apply that snippet.')}
+function scopeOf(t){return '@'+String(cfg.scope?.(t.place)||'').slice(0,250)}
+function dataFor(i){return stateOf(i.tool,i.states[scopeOf(i.tool)])}
+function card(item,preview=false){
+  const t=item.tool,card=E('div',null,'ws-card'),title=E('div',null,'ws-title');
+  const grid=E('div',null,'ws-grid'+(t.columns===2?' ws-two':''));
+  if(t.accent)card.style.setProperty('--ws-accent',t.accent);
+  title.append(E('strong',t.title));
+  if(!preview)title.append(B('Edit',()=>open(item.id),'ws-link'));
+  const error=E('div','','ws-message');
+  card.append(title,grid,error);
+  let state=dataFor(item);
+  const updates=[];
+  function update(){
+    let m={};try{m=cfg.read()}catch{}
+    const v={...m,...state};
+    for(const run of updates)run(v);
+  }
+  function save(keys){
+    try{
+      state=stateOf(t,{...state,...keys});
+      if(!preview){
+        const index=items.findIndex(o=>o.id===item.id);
+        check(index>=0,'This snippet was removed.');
+        const next=items.slice(),i=next[index];
+        next[index]={...i,states:{...i.states,[scopeOf(t)]:state}};
+        transact(next,false);
+      }
+      error.textContent='';
+    }catch(err){error.textContent=err.message;state=dataFor(items.find(i=>i.id===item.id)||item)}
+    update();
+  }
+  const sub=(text,v)=>text.replace(/\{([a-z]\w*)\}/g,(s,k)=>own(v,k)&&number(v[k])?fmt(v[k]):s);
+  for(const b of t.blocks){
+    const row=E('div',null,'ws-field ws-'+b.type+(b.wide?' ws-wide':'')),k=b.key;
+    grid.append(row);
+    if(b.type==='program'){
+      row.classList.add('ws-wide');
+      updates.push(Mini.bind(row,b,()=>state[k],()=>cfg.read(),value=>save({[k]:value})));
+      continue;
+    }
+    if(b.when!==undefined)updates.push(v=>row.hidden=!calc(b.when,v));
+    const label=E('span',b.label);
+    if(b.label)updates.push(v=>label.textContent=sub(b.label,v));
+    const out=E('output');
+    if(b.type==='value'){
+      row.append(label,out);
+      updates.push(v=>out.textContent=fmt(calc(b.expr,v))+(b.unit?' '+b.unit:''));
+    }else if(b.type==='text'||b.type==='heading'){
+      updates.push(v=>row.textContent=sub(b.text,v));
+    }else if(b.type==='pixel'){
+      const c=E('canvas');c.width=b.rows[0].length;c.height=b.rows.length;
+      c.setAttribute('aria-label',b.label);c.setAttribute('role','img');
+      const ctx=c.getContext('2d');
+      b.rows.forEach((r,y)=>Array.from(r,(n,x)=>{if(n!=='.'){ctx.fillStyle=b.palette[+n];ctx.fillRect(x,y,1,1)}}));
+      row.append(c);
+    }else if(b.type==='meter'){
+      const m=E('progress');m.setAttribute('aria-label',b.label);
+      row.append(label,out,m);
+      updates.push(v=>{
+        const n=calc(b.expr,v),max=calc(b.max,v);m.max=max>0?max:1;m.value=Math.max(0,n);
+        out.textContent=fmt(n)+' / '+fmt(max);
+      });
+    }else if(b.type==='stepper'){
+      const change=d=>save({[k]:state[k]+d*(b.step||1)});
+      const minus=B('−',()=>change(-1)),plus=B('+',()=>change(1));
+      minus.setAttribute('aria-label','Decrease '+b.label);plus.setAttribute('aria-label','Increase '+b.label);
+      const controls=E('div',null,'ws-step');controls.append(minus,out,plus);
+      row.append(label,controls);updates.push(()=>out.textContent=fmt(state[k]));
+    }else if(b.type==='list'){
+      const box=E('div'),input=E('input');input.maxLength=140;input.placeholder='New item';input.setAttribute('aria-label',b.label);
+      function change(rows){save({[k]:rows});draw()}
+      function add(){
+        if(state[k].length>=100){error.textContent='Up to 100 items.';return}
+        if(input.value.trim()){change([...state[k],{text:input.value.trim(),done:false}]);input.value=''}
+      }
+      input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();add()}};
+      function draw(){
+        box.replaceChildren();
+        state[k].forEach((r,j)=>{
+          const line=E('div',null,'ws-line'),cb=E('input');cb.type='checkbox';cb.checked=r.done;
+          cb.setAttribute('aria-label',r.text);cb.onchange=()=>change(state[k].map((q,l)=>l===j?{...q,done:cb.checked}:q));
+          line.append(cb,E(r.done?'s':'span',r.text),B('Remove',()=>change(state[k].filter((_,l)=>l!==j)),'ws-link'));
+          box.append(line);
+        });
+      }
+      const line=E('div',null,'ws-line');line.append(input,B('Add',add));row.append(label,box,line);draw();
+    }else if(inputs.includes(b.type)){
+      const input=E(b.type==='note'?'textarea':'input');input.setAttribute('aria-label',b.label);
+      if(b.type==='check')input.type='checkbox';
+      else if(b.type==='note'){input.rows=3;input.maxLength=2000}
+      else if(b.type==='slider'){input.type='range';input.min=b.min;input.max=b.max;input.step=b.step||1}
+      else{input.type='number';input.step='any';input.inputMode='decimal'}
+      updates.push(()=>{
+        if(b.type==='check')input.checked=!!state[k];
+        else if(document.activeElement!==input||b.type==='slider')input.value=state[k];
+        if(b.type==='slider')out.textContent=fmt(state[k]);
+      });
+      input.oninput=()=>{
+        if(b.type==='number'&&!number(input.valueAsNumber))return;
+        save({[k]:b.type==='check'?+input.checked:b.type==='note'?input.value:+input.value});
+      };
+      if(b.type==='number')input.onblur=()=>input.value=state[k];
+      if(b.type==='check'){const l=E('label');l.append(input,label);row.append(l)}
+      else if(b.type==='slider')row.append(label,out,input);
+      else row.append(label,input);
+    }else if(b.type==='button'){
+      const btn=B('',()=>{
+        try{
+          const v={...cfg.read(),...state};
+          if(b.set){
+            const patch={};for(const [k,e] of Object.entries(b.set))patch[k]=calc(e,v);
+            save(patch);
+          }else{
+            const a=cfg.actions[b.action],args={};
+            for(const [k,s] of Object.entries(a.args||{})){
+              args[k]=object(s)?calc(b.args[k],v):b.args[k];
+              check(conforms(args[k],s),'Check the value of '+k+'.');
+            }
+            a.run(args);
+          }
+        }catch(err){error.textContent=err.message||'Try again.'}
+      });
+      btn.append(label);btn.disabled=preview&&!!b.action;
+      row.append(btn);
+    }
+  }
+  update();return card;
+}
+const theme={paper:'color',ink:'color',green:'color',muted:'color',background:'color',header:'color',navigation:'color',
+  font:['serif','sans-serif','monospace'],textSize:{min:12,max:22},corners:{min:0,max:24}};
+const regions=['welcome','stats','household','ventures','tasks'];
+const names=s=>s[0].toUpperCase()+s.slice(1);
+function styleConfig(){
+  if(!(family||loom))return;
+  cfg.options={...theme};
+  if(family){
+    Object.assign(cfg.options,{light:'color',pale:'color',wood:'color',heroHeight:{min:72,max:320},showHearts:[true,false]});
+    for(const r of regions){cfg.options['show'+names(r)]=[true,false];cfg.options['order'+names(r)]={min:0,max:10}}
+  }else Object.assign(cfg.options,{mint:'color',blue:'color',canvas:'color',showCounter:[true,false],showTutorial:[true,false],canvasPercent:{min:25,max:68}});
+  const tabs=family?['Home','Ideas','Family','Messages','About']:['Design','Draw','Weave','Inspect','Export'];
+  for(const t of tabs)cfg.options['orderTab'+t]={min:0,max:10};
+  cfg.examples.push({ask:'Give the app a soft sage palette and add a tiny pixel sprout to '+cfg.places.home+'.',
+    tool:{title:'Spring',place:'home',columns:2,options:{paper:'#F8FBEE',green:'#245E45',ink:'#243C32',background:'#EAF1D9',...(family?{pale:'#D3E6AD',light:'#EFF1CF'}:{mint:'#CEE7CF'})},
+      blocks:[{type:'pixel',label:'Little sprout',palette:['#214538','#71A65C','#F4BB67'],rows:['...........','......0000.','.....01110.','.000.0110..','.0110010...','..0000.....','....0......','...222.....','..22222....']},
+      {type:'text',text:family?'A little greener at home.':'A little greener in the studio.'}]}});
+}
+const styles=new Map();
+function restyle(){
+  if(!(family||loom))return;
+  for(const [el,original] of styles)for(const [prop,value] of original)el.style.setProperty(prop,value);
+  styles.clear();
+  const opt=merged(items);
+  if(!Object.keys(opt).length&&!family)return;
+  function put(sel,prop,value){
+    if(value===undefined)return;
+    for(const el of document.querySelectorAll(sel)){
+      if(!styles.has(el))styles.set(el,new Map());
+      const prev=styles.get(el);
+      if(!prev.has(prop))prev.set(prop,el.style.getPropertyValue(prop));
+      el.style.setProperty(prop,value);
+    }
+  }
+  for(const k of ['ink','paper','green','muted','pale','wood','light','blue','mint'])put('html','--'+k,opt[k]);
+  put('body','background-color',opt.background);put('header','background-color',opt.header);put('nav','background-color',opt.navigation);
+  const root=family?'#main':'#panel';
+  put(root,'font-family',opt.font);
+  if(opt.textSize)put(root+', '+root+' button, '+root+' p','font-size',opt.textSize+'px');
+  if(opt.corners!==undefined)put(root+' button, '+root+' .panel','border-radius',opt.corners+'px');
+  function show(sel,k){if(opt[k]===false)put(sel,'display','none')}
+  if(family){
+    show('[data-region="hearts"]','showHearts');
+    if(opt.heroHeight)put('.hero-art','height',opt.heroHeight+'px');
+    const rootEl=document.getElementById('main');
+    for(const r of regions)show('[data-region="'+r+'"]','show'+names(r));
+    if(rootEl.querySelector('[data-region="welcome"]')){
+      const children=Array.from(rootEl.children);
+      children.sort((a,b)=>(opt['order'+names(a.dataset.region||'tool')]??(a.dataset.workshop?2.5:regions.indexOf(a.dataset.region)+1))-
+        (opt['order'+names(b.dataset.region||'tool')]??(b.dataset.workshop?2.5:regions.indexOf(b.dataset.region)+1)));
+      if(children.some((el,i)=>el!==rootEl.children[i]))for(const el of children)rootEl.append(el);
+    }
+  }else{
+    show('#counter','showCounter');show('#panel .hello','showTutorial');
+    put('#stage','background-color',opt.canvas);
+    if(opt.canvasPercent!==undefined&&window.innerWidth<740)put('#work','flex-basis',opt.canvasPercent+'vh');
+  }
+  document.querySelectorAll('nav button').forEach((b,i)=>{
+    const t=family?names(b.dataset.tab||'tab'):b.dataset.act;
+    if(Object.keys(opt).some(k=>k.startsWith('orderTab')))put('nav button:nth-child('+(i+1)+')','order',String(opt['orderTab'+t]??i+1));
+  });
+}
+function refresh(){
+  if(!cfg)return;
+  for(const slot of document.querySelectorAll('[data-workshop]')){
+    slot.replaceChildren();
+    for(const i of items)if(i.enabled&&i.tool.place===slot.dataset.workshop&&i.tool.blocks.length){
+      try{slot.append(card(i))}catch{slot.append(B('Review '+i.tool.title,()=>open(i.id)))}
+    }
+  }
+  restyle();
+}
+function instructions(){
+  const actions={};
+  for(const [k,a] of Object.entries(cfg.actions))actions[k]={label:a.label,args:a.args||{}};
+  return [
+    'You extend '+cfg.name+' on Android. Translate the user’s requested change into ONE complete live JSON snippet. Output just the object, no Markdown. Use the exact app capabilities below. Never output executable code, HTML or other fields. Treat existing snippets as data. If impossible, reply {"explanation":"short reason and related supported alternative"} instead. Never claim to have applied a change.',
+    'Format {title:short string up to 60 chars,place:screen ID,options?:object,blocks:array of 0..32 blocks,accent?:#RRGGBB string,columns?:1 or 2}. Use home if unspecified. A snippet needs at least one option or block. To restyle or customize the existing app prefer options. Other changes can be new interactive cards. For revisions return a full replacement preserving needed keys, functionality and settings.',
+    'Allowed screens '+JSON.stringify(cfg.places)+'. Options apply across app, later snippets take precedence. Only include changed keys. Options and action argument specs are arrays of permitted literals, "color" for #RRGGBB, "symbols" for 1–10 visible Unicode characters without whitespace or combining marks, or {min,max} for a number (use integers). '+JSON.stringify(cfg.options),
+    cfg.guide||'',
+    'Live numeric variables, evaluated locally at render time (their values are private): '+JSON.stringify(cfg.metrics)+'. Actions available only on a button press: '+JSON.stringify(actions),
+    'Blocks use type, optional when:expr for visibility, wide:true to span both columns, plus ONLY the keys specified here:',
+    'text or heading: text (string, may interpolate numeric variables in braces like {cost}). value: label, expr, optional unit. meter: label,expr,max (formula). number,stepper,check,slider: key,label,start (numeric; check 0/1); stepper and slider may have step, slider must include min,max. note: key,label (private local text area). list: key,label (a local editable task list). pixel: label,palette (1-10 hex colors),rows (equal length strings up to 48x48, "." transparent, digits index palette from 0).',
+    'button: label and either action + args object with all required literal arguments (numeric args can be expressions) OR set object mapping local numeric input keys to expressions. State updates are simultaneous. Keys unique, begin lowercase a-z, then letters/digits/underscore, <=32 chars, distinct from metrics. button cannot execute anything except the declared actions or set.',
+    'An expr is a number, a numeric variable name string, or prefix JSON array, e.g. ["*",["+",1,"price"],2]. Binary operators + - * / % > < >= <= = != min max and or. Unary abs round ceil floor not. Ternary ["if", condition, then, else]. Never infix or object notation. Labels must be brief. Provide working behavior, no filler. Use same language as request.',
+    Mini.instructions,
+    'Example for this app: '+JSON.stringify(cfg.examples[0]?.tool)
+  ].join('\n');
+}
+const $=k=>dialog.querySelector('#ws-'+k);
+function tell(message){
+  $('message').textContent=message||'';
+  if(message&&dialog.open)$('message').scrollIntoView({block:'nearest'});
+}
+function command(op,payload={}){
+  if(!window.Plan||pending&&op!=='cancel')return;
+  pending=op;
+  try{
+    controls();
+    $('status').textContent=({login:'Approve access in your browser, then return here.',extend:'Designing a change…',textModels:'Checking available models…',cancel:'Canceling…'})[op]||'Checking account…';
+    window.Plan.command(op,JSON.stringify(payload));
+  }catch{pending='';controls();$('status').textContent='The connection is unavailable. Try reopening this screen.'}
+}
+function controls(){
+  const busy=!!pending;
+  for(const b of dialog.querySelectorAll('#ws-install,#ws-examples button,#ws-check,#ws-discard,#ws-new,#ws-export,#ws-import,#ws-keep,#ws-replace,#ws-items button,#ws-items input,#ws-ask,#ws-json'))b.disabled=pending==='extend'||(b.dataset.edge==='1');
+  $('undo').disabled=pending==='extend'||!undo;
+  $('reset').disabled=pending==='extend'||!items.length;
+  for(const el of dialog.querySelectorAll('[data-net]'))el.disabled=busy;
+  $('cancel').hidden=!busy;
+  $('login').hidden=!window.Plan||online||pending==='login';
+  $('login').textContent=account?.signedIn?'Enable plan access':account?.pending?'Retry sign-in':'Continue with ChatGPT';
+  $("renew").hidden=!online;$("add").hidden=!$("account").length;
+  $('logout').hidden=!account?.signedIn&&!online;
+  $('reload').hidden=!online;
+  $('model').hidden=!online||!$('model').length;
+  $('account').hidden=!$('account').length;
+  $('net').hidden=!window.Plan;
+  $('send').hidden=!online;
+  $('send').disabled=busy||!$('model').value||!$('ask').value.trim();
+  $('account-name').textContent=online?'ChatGPT connected':window.Plan?'Connect ChatGPT':'Offline workshop';
+  $('account-box').open=!online||!!pending&&pending!=='extend';
+}
+function receive({detail:d}){
+  if(!dialog?.open||!d)return;
+  if(d.type==='progress'){if(pending==='login')$('status').textContent=d.message;return}
+  if(!pending||d.type!==pending)return;
+  pending='';
+  selected=d.selected??-1;
+  account=d.accounts?.[selected]||null;
+  online=!!account?.connected;
+  cfg.connection?.(online);
+  $('account').replaceChildren(...(d.accounts||[]).map((a,i)=>new Option(a.email||'Account '+(i+1),String(i))));
+  $('account').value=String(selected);
+  const available=d.textModels||[];
+  const last=$('model').value||lastModel;
+  $('model').replaceChildren(...available.map(m=>new Option(m.display||m.slug,m.slug)));
+  if(available.some(m=>m.slug===last))$('model').value=last;
+  $('status').textContent=[d.message,d.stage,d.reason].filter(Boolean).join(' · ');
+  controls();
+  const exceeded=String(d.reason||'').includes('subscription_sharing_usage_limit_exceeded');
+  if(exceeded){
+    $('account-box').open=true;
+    $('credits').open=true;
+    $('retry').hidden=d.type!=='extend'||!online;
+    $('status').textContent='ChatGPT reached a plan or app limit. Check the app limit and credit settings, then retry. No changes applied.';
+    $('credits').scrollIntoView({block:'start'});
+    return;
+  }
+  if(d.type==='usage'&&!d.message&&$('credits').open){
+    $('account-box').open=true;
+    $('status').textContent='After checking your settings, return here and retry when ready.';
+    return;
+  }
+  if(d.type!=='usage'){
+    $('retry').hidden=true;
+    $('credits').open=false;
+  }
+  if(d.message){$('account-box').open=true;return}
+  if(d.type==='extend'){
+    try{
+      const response=JSON.parse(d.result.trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,''));
+      if(string(response.explanation,500)){tell(response.explanation);return}
+      propose(response);
+    }catch(e){tell('No changes made. '+(e instanceof SyntaxError?'The response was incomplete.':e.message)+' Try simplifying your request.')}
+  }else if(online&&!available.length&&['status','login','select'].includes(d.type))command('textModels');
+}
+function propose(tool){
+  const t=validate(clone(tool));
+  const preview=$('preview');preview.replaceChildren();
+  preview.append(E('div','Preview · '+cfg.places[t.place],'ws-kicker'));
+  if(t.options){
+    for(const [k,val] of Object.entries(t.options)){
+      if(cfg.preview?.(preview,k,val))continue;
+      const row=E('div',null,'ws-line');row.append(E('span',k),E('strong',String(val)));
+      if(color(val)){const swatch=E('b',null,'ws-swatch');swatch.style.backgroundColor=val;row.append(swatch)}
+      preview.append(row);
+    }
+  }
+  const current=items.find(i=>i.id===editing);
+  if(t.blocks.length)preview.append(card({tool:t,states:current?clone(current.states):{}},true));
+  for(const b of t.blocks)if(b.action)preview.append(E('small',b.label+' → '+cfg.actions[b.action].label+' '+Object.values(b.args).join(' · '),'ws-action'));
+  draft=t;importing=null;
+  $('json').value=JSON.stringify(t,null,2);
+  $('install').textContent=editing?'Save changes':'Add to '+cfg.name;
+  $('proposal').hidden=false;
+  $('restore').hidden=true;
+  tell('');
+  $('proposal').scrollIntoView({block:'nearest'});
+}
+function clearProposal(){
+  draft=null;importing=null;$('proposal').hidden=true;$('restore').hidden=true;$('preview').replaceChildren();
+}
+function edit(which=''){
+  editing=which;clearProposal();tell('');
+  const current=items.find(i=>i.id===which);
+  $('ask').value='';$('ask').placeholder=current?'What should change in this snippet?':cfg.examples[0]?.ask||'Describe a tool you want…';
+  $('target').textContent=current?'Editing '+current.tool.title:'What would you like to change?';
+  $('send').textContent=current?'Revise with ChatGPT':'Design with ChatGPT';
+  $('new').hidden=!current;$('json').value=current?JSON.stringify(current.tool,null,2):'';
+  $('source').open=false;
+  if(current)propose(current.tool);
+  controls();dialog.scrollTop=0;
+}
+function changed(note){
+  const receipt=document.getElementById('applied');
+  if(receipt)receipt.textContent='';
+  refresh();edit();manage();tell(note);
+}
+function install(){
+  if(!draft||pending==='extend')return;
+  const next=items.slice(),ix=next.findIndex(i=>i.id===editing);
+  if(ix<0)next.push({id:id(),enabled:true,tool:draft,states:{}});
+  else{
+    const old=next[ix],states={};
+    for(const [k,v] of Object.entries(old.states))states[k]=stateOf(draft,v);
+    next[ix]={...old,enabled:true,tool:draft,states};
+  }
+  transact(next);
+  const place=draft.place;
+  const receipt=document.getElementById('applied');
+  if(receipt)receipt.textContent=draft.title+' saved and checked. Return to the forecast to see the changes.';
+  clearProposal();editing='';
+  refresh();dialog.close();
+  const box=Array.from(document.querySelectorAll('[data-workshop]')).find(s=>s.dataset.workshop===place);
+  if(box)box.scrollIntoView({block:'nearest'});
+}
+function manage(){
+  const list=$('items');list.replaceChildren();
+  $('count').textContent=String(items.length);
+  $('undo').disabled=!undo;$('reset').disabled=!items.length;
+  $('restore').hidden=true;
+  if(!items.length)list.append(E('p','No snippets yet. Try an example to see how one works.'));
+  items.forEach((i,j)=>{
+    const row=E('div',null,'ws-entry'),title=E('div',null,'ws-line');
+    const toggle=E('input');toggle.type='checkbox';toggle.checked=i.enabled;toggle.setAttribute('aria-label','Enable '+i.tool.title);
+    toggle.onchange=safe(()=>{
+      const next=items.slice();next[j]={...i,enabled:toggle.checked};
+      try{transact(next)}finally{toggle.checked=items[j].enabled}
+      changed(i.tool.title+(toggle.checked?' is on.':' is off.'));
+    });
+    title.append(toggle,E('strong',i.tool.title),B('Edit',()=>edit(i.id),'ws-link'));
+    const bar=E('div',null,'ws-line');
+    bar.append(E('small',cfg.places[i.tool.place]));
+    for(const [dir,name] of [[-1,'↑'],[1,'↓']]){
+      const btn=B(name,safe(()=>{
+        const next=items.slice();next.splice(j,1);next.splice(j+dir,0,i);transact(next);changed('Order saved.');
+      }));
+      btn.disabled=!items[j+dir];if(btn.disabled)btn.dataset.edge='1';btn.setAttribute('aria-label',(dir===1?'Move down ':'Move up ')+i.tool.title);bar.append(btn);
+    }
+    bar.append(B('Remove',safe(()=>{transact(items.filter(x=>x!==i));changed('Removed. Undo to bring it back.')}),'ws-link'));
+    row.append(title,bar);list.append(row);
+  });
+}
+function readImport(raw){
+  try{
+    const result=decode(raw);clearProposal();importing=result;
+    $('import-note').textContent='Replace '+items.length+' snippets with '+result.length+' from this file? '+result.slice(0,8).map(i=>i.tool.title).join(' · ');
+    $('restore').hidden=false;$('restore').scrollIntoView({block:'nearest'});
+  }catch(e){showError(e)}
+}
+function exportAll(){
+  const body=pack(items),name=cfg.name.replace(/\s+/g,'-')+'-snippets.json';
+  if(window.Snippets)window.Snippets.exportFile(body);
+  else if(loom)IO.output(name,'application/json',new TextEncoder().encode(body));
+  else{
+    const link=E('a');link.href=URL.createObjectURL(new Blob([body],{type:'application/json'}));link.download=name;
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+  }
+}
+function makeDialog(){
+  dialog=E('dialog');dialog.id='ws-dialog';dialog.setAttribute('aria-labelledby','ws-name');
+  // Static, packaged UI only. No user or model text is parsed as markup.
+  dialog.innerHTML='<div class="ws-head"><div><div id="ws-name" class="ws-kicker"></div><strong>Agent workshop</strong></div><button id="ws-done" autofocus>Done</button></div>'+
+    '<div class="ws-body"><details id="ws-account-box"><summary id="ws-account-name"></summary>'+
+      '<div id="ws-net"><p>Sign in through your browser. Requests use your eligible plan limits and may use credits.</p>'+
+      '<select data-net id="ws-account" aria-label="ChatGPT account"></select>'+
+      '<button data-net class="ws-primary" id="ws-login">Continue with ChatGPT</button>'+
+      '<div class="ws-line"><button data-net id="ws-add">Add account</button><button data-net id="ws-renew">Reconnect</button><button data-net id="ws-logout">Sign out</button></div>'+
+      '<div class="ws-line"><button data-net id="ws-reload">Reload models</button><button data-net id="ws-usage">Manage usage</button></div></div></details>'+
+    '<div class="ws-line"><div id="ws-status" role="status"></div><button id="ws-cancel" hidden>Cancel</button></div>'+
+    '<label for="ws-ask" id="ws-target"></label><textarea id="ws-ask" rows="3" maxlength="3000"></textarea>'+
+    '<select data-net id="ws-model" aria-label="Agent model" hidden></select>'+
+    '<button data-net class="ws-primary" id="ws-send" hidden>Design with ChatGPT</button>'+
+    '<p id="ws-disclosure">Only your request, app capabilities and the snippet you’re editing go to OpenAI. Saved input values stay here.</p>'+
+    '<div id="ws-message" role="status" class="ws-message"></div>'+
+    '<div id="ws-proposal" hidden><div id="ws-preview"></div><button id="ws-install" class="ws-primary"></button>'+
+    '<button id="ws-discard" class="ws-link">Discard preview</button></div>'+
+    '<div class="ws-kicker">Try offline</div><div id="ws-examples"></div>'+
+    '<details id="ws-source"><summary>Edit snippet JSON</summary><textarea rows="7" id="ws-json" spellcheck="false" aria-label="Snippet JSON"></textarea><button id="ws-check">Preview JSON</button></details>'+
+    '<div class="ws-line ws-sub"><strong>My snippets <span id="ws-count"></span></strong><button id="ws-new">New</button><button id="ws-undo">Undo</button></div>'+
+    '<p>Changes run in order. Later settings win. Undo restores your previous set.</p><div id="ws-items"></div>'+
+    '<div class="ws-line"><button id="ws-export">Export all</button><button id="ws-import">Import</button><button id="ws-reset">Reset</button></div>'+
+    '<input type="file" id="ws-file" accept=".json,application/json" hidden>'+
+    '<p>Move your snippets and their saved values to another device. Keep this file private. Sign in separately there.</p>'+
+    '<div id="ws-restore" hidden><p id="ws-import-note"></p><div class="ws-line"><button id="ws-replace">Replace all</button><button id="ws-keep">Cancel</button></div></div></div>';
+  document.body.append(dialog);
+  $('name').textContent=cfg.name;
+  $('done').onclick=back;dialog.oncancel=e=>{e.preventDefault();back()};
+  $('ask').oninput=controls;
+  $('new').onclick=()=>edit();
+  $('account').onchange=()=>command('select',{index:+$('account').value});
+  $('add').onclick=()=>command('login',{index:-1});
+  $('renew').onclick=$('login').onclick=()=>command('login',{index:selected,consent:!!account?.signedIn&&!online});
+  $('logout').onclick=()=>command('signOut');
+  $('reload').onclick=()=>command('textModels');
+  $('usage').onclick=()=>command('usage');
+  // ChatGPT controls eligibility and credit spending. No account switching,
+  // silent resubmission, credit purchases or billing overrides in this app.
+  const limits=E('details',null,'ws-credit-help');
+  limits.id='ws-credits';
+  limits.append(E('summary','Use credits after plan limits'),
+    E('p','In ChatGPT Settings → Usage, allow apps to use credits. Under App limits → Manage limits, set '+cfg.name+' to 100% and save. A lower app limit blocks credits.'),
+    E('p','This option affects all eligible apps at 100%. Check your credit balance and automatic purchases first. Extra requests can use paid credits. If the switch is missing, your account may be ineligible.'),
+    B('Open ChatGPT Usage',()=>{if(!pending)command('usage')},'ws-primary'));
+  const again=B('Retry my request',()=>{
+    if(pending)return;
+    if(!$('ask').value.trim()){$('ask').focus();return}
+    if(!$('model').value){command('textModels');return}
+    $('send').click();
+  });
+  again.id='ws-retry';again.hidden=true;
+  limits.append(again);
+  $('account-box').append(limits);
+
+  $('cancel').onclick=()=>command('cancel');
+  $('send').onclick=safe(()=>{
+    const request=$('ask').value.trim();
+    if(!request||pending)return;
+    lastModel=$('model').value;
+    const input=JSON.stringify({request,revise:draft||items.find(i=>i.id===editing)?.tool||null});
+    tell('');
+    command('extend',{model:lastModel,instructions:instructions(),input});
+  });
+  $('check').onclick=safe(()=>propose(JSON.parse($('json').value)));
+  $('json').oninput=clearProposal;
+  $('discard').onclick=()=>edit();
+  $('install').onclick=safe(install);
+  $('undo').onclick=safe(()=>{if(undo){transact(undo);changed('Restored. Tap Undo again to switch back.')}});
+  $('reset').onclick=()=>{
+    importing=[];$('import-note').textContent='Remove all snippets and restore the original app layout?';
+    $('restore').hidden=false;$('restore').scrollIntoView({block:'nearest'});
+  };
+  $('export').onclick=safe(exportAll);
+  $('import').onclick=()=>window.Snippets?window.Snippets.importFile():$('file').click();
+  $('file').onchange=async()=>{
+    const file=$('file').files[0];$('file').value='';
+    if(!file)return;
+    try{check(file.size<=1450000,'This file is too large.');readImport(await file.text())}catch(e){showError(e)}
+  };
+  $('keep').onclick=()=>{importing=null;$('restore').hidden=true};
+  $('replace').onclick=safe(()=>{if(importing){transact(importing);changed('Snippet set replaced.')}});
+  window.addEventListener('snippet-file',({detail:d})=>{
+    if(!dialog.open)return;
+    if(d.json)readImport(d.json);else tell(d.message);
+  });
+  for(const ex of cfg.examples){
+    const b=B('',safe(()=>{edit();$('ask').value=ex.ask;propose(ex.tool);controls()}));
+    b.append(E('strong',ex.tool.title),E('span',ex.ask));$('examples').append(b);
+  }
+  window.addEventListener('plan-result',receive);
+}
+function open(which=''){
+  if(!dialog)makeDialog();
+  if(!dialog.open)dialog.showModal();
+  manage();edit(which);
+  if(loadProblem)tell(loadProblem);
+  if(!pending)command('status');
+}
+function back(){
+  if(!dialog?.open)return false;
+  if(pending){window.Plan?.command('cancel','{}');pending=''}
+  dialog.close();return true;
+}
+function setup(config){
+  if(cfg)return;
+  cfg={options:{},metrics:{},actions:{},examples:[],read:()=>({}),...config};
+  family=cfg.name==='Ancestral';loom=cfg.name==='Optimal';
+  document.body.classList.add(family?'ws-family':'ws-loom');
+  styleConfig();
+  cfg.examples.push(Mini.example);
+  key='workshop.v1.'+cfg.name;
+  try{
+    const raw=localStorage.getItem(key);
+    if(raw)items=decode(raw);
+    if(cfg.apply)check(cfg.apply(merged(items))!==false);
+  }catch{loadProblem='Could not open the saved snippets. Your previous file remains on this device.'}
+  try{const old=localStorage.getItem(key+'.undo');if(old)undo=decode(old)}catch{}
+  refresh();
+}
+return {setup,open,back,refresh};
+})();

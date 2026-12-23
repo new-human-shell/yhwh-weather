@@ -1,0 +1,16 @@
+* { box-sizing: border-box }
+body { margin: 0; color: #182e32; background: #fcfaf4; font: 16px/1.45 system-ui, sans-serif }
+button, input, textarea, select { font: inherit }
+button { cursor: pointer }
+#agent-home { max-width: 40rem; margin: auto; padding: 18px 18px 32px }
+#agent-home > header { display: flex; align-items: center; justify-content: space-between; color: #215c52; font-weight: 700 }
+#agent-home > h1 { margin: 20px 0; font-size: 1.8rem; line-height: 1.15 }
+#agent-connect, #agent-done { min-height: 46px; border-radius: 12px; padding: 10px 18px; font-weight: 700 }
+#agent-connect { width: 100%; background: #174c48; color: #fff; border: 0; margin-top: 18px }
+#agent-done { border: 1px solid #bccec5; color: #174c48; background: #fffefa }
+
+.custom-label { margin:4px 0 10px; padding:12px; border:1px solid #c9dad8; border-radius:12px }
+.custom-label small, #agent-connect small { display:block; font-weight:400; margin-top:3px }
+#applied:not(:empty) { padding:12px; background:#e7f4ef; color:#174c48; border-radius:12px; margin-block:12px }
+#effective { color:#486366; font-size:15px; }
+#agent-home { padding-top:24px; }

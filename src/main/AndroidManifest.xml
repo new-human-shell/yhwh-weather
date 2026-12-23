@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -16,5 +18,24 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name="app.optagent.AgentActivity"
+            android:exported="false" android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:configChanges="keyboardHidden|keyboard|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true"/>
+        <activity android:name="app.optagent.AgentReturnActivity" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" android:noHistory="true">
+         <intent-filter>
+          <action android:name="android.intent.action.VIEW"/>
+          <category android:name="android.intent.category.DEFAULT"/>
+          <category android:name="android.intent.category.BROWSABLE"/>
+          <data android:scheme="yhwh-weather-agent" android:host="return" android:path="/"/>
+         </intent-filter>
+        </activity>
+        <service android:name="app.optagent.PlanLoginService" android:exported="false"
+            android:foregroundServiceType="specialUse" android:stopWithTask="true">
+         <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+            android:value="Keep the local ChatGPT sign-in callback available while the user approves access in the browser, then finish verification."/>
+        </service>
     </application>
 </manifest>
