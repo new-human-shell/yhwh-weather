@@ -185,10 +185,27 @@ const Mini=(()=>{
   return run;
  }
  function bind(root,b,read,metrics,save){
-   let typing=false,rendering=false;
+   let typing=null,rendering=false;
+   // Update controls and conditionals on each keystroke without detaching the
+   // current input. Moving that input would cancel Android IME composition.
+   function reconcile(next){
+    const focus=typing;
+    if(!focus||!root.contains(focus)){root.replaceChildren(next);return}
+    const idx=[...root.querySelectorAll('[data-field]')].filter(n=>n.dataset.field===focus.dataset.field).indexOf(focus);
+    const peer=[...next.querySelectorAll('[data-field]')].filter(n=>n.dataset.field===focus.dataset.field)[idx];
+    if(!peer){root.replaceChildren(next);return}
+    let old=focus,replacement=peer;
+    while(old!==root.firstElementChild&&replacement!==next){
+      const parent=old.parentNode,source=replacement.parentNode;
+      for(const n of [...parent.childNodes])if(n!==old)n.remove();
+      const kids=[...source.childNodes],at=kids.indexOf(replacement);
+      old.before(...kids.slice(0,at));old.after(...kids.slice(at+1));
+      old=parent;replacement=source;
+    }
+   }
    const fail=e=>{const n=E('div',e.message||'Review this formula.','ws-message');n.setAttribute('role','alert');root.querySelector('[role=alert]')?.remove();root.append(n)};
    const redraw=()=>{
-    if(typing||rendering)return;
+    if(rendering)return;
     rendering=true;
     try{
      const state=read(),m=metrics()||{},run=evaluator(state,m);
@@ -265,8 +282,8 @@ const Mini=(()=>{
            }catch(e){fail(e)}
          };
          if(t==='input'||t==='number'){
-           input.oninput=()=>{typing=true;try{commit()}finally{typing=false}};
-           input.onblur=()=>setTimeout(()=>{if(root.isConnected&&!root.contains(document.activeElement))redraw()},180);
+           input.dataset.field=k;
+           input.oninput=()=>{typing=input;try{commit()}finally{typing=null}};
            input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();input.blur();redraw()}};
          }else input.onchange=commit;
          if(t!=='check')Object.assign(input.style,{width:'100%',display:'block'});
@@ -279,7 +296,7 @@ const Mini=(()=>{
        parent.append(el);
       }
      }
-     display(frame,b.view);root.replaceChildren(frame);
+     display(frame,b.view);reconcile(frame);
     }catch(e){fail(e)}
     finally{rendering=false}
    };
