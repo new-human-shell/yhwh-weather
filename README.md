@@ -16,10 +16,10 @@ With JDK 21 and Android SDK platform 36 installed, run `make build`. The APK
 lands in `build/outputs/apk/debug/yhwh-weather-debug.apk`. Run `make check` for
 Android lint. On NixOS, use the provided `shell.nix` for the SDK if needed.
 
-## Weather 2 and Agent workshop
+## Agent workshop
 
-Weather 2 uses a separate Android package,
-`com.thedynamiclinker.yhwh.weather.agent`. It installs alongside the original
+YHWH Weather uses the maintained Android package,
+`com.thedynamiclinker.yhwh.weather.agent`. Updates use the same signing record and install alongside the retired
 Weather app. Pick your city on first launch. The two apps keep separate data.
 
 Tap **Connect agent** even before choosing a city. Try **Rain watch** offline,
