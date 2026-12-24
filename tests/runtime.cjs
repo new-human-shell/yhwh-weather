@@ -3,7 +3,7 @@
 'use strict';
 const {chromium}=require('playwright-core');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const names={'yhwh-mobile':'YHWH Mobile','yhwh-health':'YHWH Health','yhwh-weather':'YHWH Weather',
+const names={nostalgia:'Nostalgia','yhwh-mobile':'YHWH Mobile','yhwh-health':'YHWH Health','yhwh-weather':'YHWH Weather',
   'yhwh-cloud':'YHWH Cloud','the-we-board':'We Board',optimal:'Optimal',ancestral:'Ancestral'};
 const paths=['assets','app/src/main/assets','src/main/assets/agent','app/src/main/assets/agent',
    'android/src/main/assets/agent','modules/yhwh-agent/android/src/main/assets/agent'];
@@ -26,12 +26,6 @@ async function run(browser,asset){
   window.Plan={command(type,raw){
    calls.push({type,...JSON.parse(raw)});
    const detail={type,selected:0,accounts:[{connected:true,signedIn:true}],textModels:[{slug:'fixture'}]};
-   if(type==='extend'&&JSON.parse(raw).instructions.includes('Build a JSON counter')){
-    const {a,b,title}=JSON.parse(JSON.parse(raw).input);
-    const tool={title,place:'home',blocks:[{type:'program',key:'count',init:{n:0},view:[{type:'text',text:'$n'},{type:'button',label:'Add',set:{n:['+','$n',a+b]}}]}]};
-    if(!window.valid)tool.options={danger:true};
-    detail.result=JSON.stringify(tool);
-   }
    setTimeout(()=>dispatchEvent(new CustomEvent('plan-result',{detail})),10);
   }};
   if(own)window.SettingsHost={name:()=>app,read:()=>localStorage.style||'{}',apply:x=>{localStorage.style=x;return true},
@@ -50,33 +44,34 @@ async function run(browser,asset){
  try{
   await p.goto('https://local.test/index.html');
   await workshop();
-  await p.waitForSelector('#ws-model:enabled');
-  if(!await p.isVisible('#ws-feature'))await p.click('#ws-account-name');
-  await p.fill('#ws-ask','private draft');
-  const bundles=()=>p.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('workshop.v1.')).map(k=>localStorage[k]));
-  const initialBundle=await bundles();
-  await p.click('#ws-feature');
-  await p.waitForFunction(()=>document.querySelector('#ws-message').textContent.includes('did not match'));
-  assert.deepEqual(await bundles(),initialBundle);
-  await p.evaluate(()=>window.valid=true);
-  await p.click('#ws-feature');
-  await p.waitForSelector('#ws-feature-result[data-result="passed"]');
-  const tests=await p.evaluate(()=>window.calls.filter(c=>c.type==='extend'));
-  assert.equal(tests.length,2);
-  assert(!JSON.stringify(tests).includes('private draft'));
-  const req=JSON.parse(tests[1].input);
-  assert.deepEqual(Object.keys(req).sort(),['a','b','title']);
-  assert.equal(await p.inputValue('#ws-ask'),'private draft');
-  await load();
-  assert.equal(await card.locator('div').first().innerText(),String(req.a+req.b));
-  await click('Add');
-  await load();
-  assert.equal(await card.locator('div').first().innerText(),String(2*(req.a+req.b)));
-  await workshop();await p.click('#ws-undo');await leave();
-  assert.equal(await card.count(),0);
-  console.log('PASS',app,'test a feature, reject altered response, no draft leaked, install, save, reload, click and undo');
-  await p.evaluate(()=>{localStorage.clear()});await load();
-  await workshop();await example('Trail planner');
+  const trail={ask:'Plan a walk in weekly stages with rest days. Remember the last day when I close the app.',
+  tool:{place:'home',title:'Trail planner',blocks:[{type:'program',key:'walk',
+   init:{target:105,days:[]},
+   functions:{
+    distance:{params:[],body:['reduce','$days',0,['+','$acc','$item']]},
+    remaining:{params:[],body:['-','$target',['call','distance']]},
+    leg:{params:['day'],body:['let','week',['list',6,9,0,12,8,5,0],
+     ['min',['call','remaining'],['at','$week',['%','$day',7]]]]},
+    valid:{params:[],body:['and',['>=','$target',1],['<=','$target',1400]]}
+   },
+   view:[
+    {type:'number',key:'target',label:'Route length in km',show:['not',['len','$days']]},
+    {type:'text',text:'Walk 6, 9, 0, 12, 8, 5 and 0 km each week. Zero means a rest day.'},
+    {type:'text',text:'Choose a route from 1 to 1,400 km.',show:['not',['call','valid']]},
+    {type:'heading',text:['cat','Day ',['len','$days'],' · ',['call','distance'],' / ','$target',' km']},
+    {type:'bars',label:'Distance covered by day',show:['len','$days'],
+     values:['scan','$days',0,['+','$acc','$item']]},
+    {type:'text',text:'Route complete',show:['=',['call','remaining'],0]},
+    {type:'button',label:['if',['len','$days'],'Resume for one week','Run one week'],
+     show:['and',['call','valid'],['>',['call','remaining'],0]],repeat:7,until:['<=',['call','remaining'],0],
+     set:{days:['append','$days',['call','leg',['len','$days']]]}},
+    {type:'button',label:'Start over',show:['len','$days'],set:{days:['list']}}
+   ]}]}};
+  await p.evaluate(tool=>{
+    document.getElementById('ws-source').open=true;
+    document.getElementById('ws-json').value=JSON.stringify(tool);
+    document.getElementById('ws-check').click();
+  },trail.tool);
   assert.equal(await p.isVisible('#ws-install'),true,await p.textContent('#ws-message'));
   await p.click('#ws-install');
   await click('Run one week');assert.match(await card.innerText(),/Day 7 · 40 \/ 105 km/);

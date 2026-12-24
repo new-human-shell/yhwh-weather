@@ -371,31 +371,6 @@ const Mini=(()=>{
    {type:'button',label:'Undo round',show:['len','$rounds'],set:{rounds:['slice','$rounds',0,-1]}},
    {type:'each',items:['slice','$rounds',-5,400],view:[{type:'text',text:['cat','• ',['if',['=','$item',1],'$left','$right']]}]}
   ]}]}};
- // Keep a resumable cursor in the saved list. Each press advances no more
- // than seven days and stops exactly at the requested distance.
- const trail={ask:'Plan a walk in weekly stages with rest days. Remember the last day when I close the app.',
-  tool:{place:'home',title:'Trail planner',blocks:[{type:'program',key:'walk',
-   init:{target:105,days:[]},
-   functions:{
-    distance:{params:[],body:['reduce','$days',0,['+','$acc','$item']]},
-    remaining:{params:[],body:['-','$target',['call','distance']]},
-    leg:{params:['day'],body:['let','week',['list',6,9,0,12,8,5,0],
-     ['min',['call','remaining'],['at','$week',['%','$day',7]]]]},
-    valid:{params:[],body:['and',['>=','$target',1],['<=','$target',1400]]}
-   },
-   view:[
-    {type:'number',key:'target',label:'Route length in km',show:['not',['len','$days']]},
-    {type:'text',text:'Walk 6, 9, 0, 12, 8, 5 and 0 km each week. Zero means a rest day.'},
-    {type:'text',text:'Choose a route from 1 to 1,400 km.',show:['not',['call','valid']]},
-    {type:'heading',text:['cat','Day ',['len','$days'],' · ',['call','distance'],' / ','$target',' km']},
-    {type:'bars',label:'Distance covered by day',show:['len','$days'],
-     values:['scan','$days',0,['+','$acc','$item']]},
-    {type:'text',text:'Route complete',show:['=',['call','remaining'],0]},
-    {type:'button',label:['if',['len','$days'],'Resume for one week','Run one week'],
-     show:['and',['call','valid'],['>',['call','remaining'],0]],repeat:7,until:['<=',['call','remaining'],0],
-     set:{days:['append','$days',['call','leg',['len','$days']]]}},
-    {type:'button',label:'Start over',show:['len','$days'],set:{days:['list']}}
-   ]}]}};
  const instructions=[
   'For NEW functionality that needs multiple steps, records, history, screens or string logic, prefer a program block inside blocks. Do not simulate existing native actions with a program. Example {"title":"Tracker","place":"home","blocks":[{"type":"program","key":"app","init":{"entry":"","names":[]},"view":[{"type":"input","label":"Name","key":"entry"},{"type":"button","label":"Add","set":{"names":["append","$names","$entry"],"entry":""}},{"type":"each","items":"$names","view":[{"type":"text","text":"$item"},{"type":"button","label":"Remove","set":{"names":["remove","$names","$index"]}}]}]}]}.',
   'Each program has isolated persistent init fields (numbers, booleans, text, arrays, records). Declare every variable. Identifiers start with a letter, letters/digits/_ up to 32, except index/item/step. view is a list of {type,...} nodes. Every node allows show:expr, size:10..52, color/background:#RRGGBB. text/heading need text:expr. input,number,check,choice need label:expr and key bound to string, number, boolean, string respectively. choice also needs choices:string[]. group or row takes view. each takes items:expr and view using $item,$index. meter needs label,value,max. bars needs label,values (numeric list).',
@@ -403,7 +378,7 @@ const Mini=(()=>{
   'Program expressions ONLY use "$key" for variables or available numeric metrics, other strings are literal. Numbers, booleans and record objects are expressions. Arrays mean prefix operations with argument counts '+JSON.stringify(arity)+'. -1 means variadic. cat concatenates text, list constructs arrays, get(record,field), at(list,index), put(record,field,value), append(list,value), remove(list,index), replace(list,index,value), slice(list,start,end), filter/map(list,expr) with $item and $index, range(n), now in ms. Keep field types stable. Use ["list"] to reset an array. Max 400 stored rows, use slice for long views.',
   'Inside a program, optional functions:{"double":{"params":["x"],"body":["*",2,"$x"]}} declares up to 16 non-recursive formulas with 0–8 distinct parameters. ["call","double",3] returns 6. Functions see only parameters, init fields and metrics; pass row variables explicitly. ["let","x",value,body] binds $x inside body. ["reduce",list,seed,expr] folds using $acc, $item and $index. ["scan",list,seed,expr] returns all running results excluding seed. Example ["scan",["list",2,3],0,["+","$acc","$item"]] gives [2,5].',
  ].join('\n');
- return {validate,bind,restore,example,trail,instructions};
+ return {validate,bind,restore,example,instructions};
 })();
 /* end mini-programs */
 
@@ -411,11 +386,7 @@ const Mini=(()=>{
 // presentation rules. Native file handles, rows and paths never enter state.
 const FolderCards=(()=>{
  const pageSize=50;
- const example={title:'Video shelf',ask:'List every MP4 under a folder I choose. Let me play any result.',
-  tool:{title:'Video shelf',place:'home',blocks:[
-   {type:'files',label:'Videos',glob:'*.mp4',title:'{name}',subtitle:'{path} · {sizeHuman}',action:'Play',wide:true}
-  ]}};
- const instructions='For recursive local folder listings use a top-level files block, e.g. '+JSON.stringify(example.tool.blocks[0])+
+ const instructions='For recursive local folder listings use a top-level files block, e.g. '+JSON.stringify({type:'files',label:'Choose files',glob:'*',title:'{name}',subtitle:'{path}',action:'Open'})+
   '. The user picks a folder on Android. glob is a case-insensitive wildcard (* and ?) matched against each filename, or relative path if it contains /. Use * for all files. Rows stream in pages. title and subtitle allow {name}, {path}, {mime}, {size} in bytes and {sizeHuman}. action is a short button label like Play or Open. It only opens a file in its Android viewer. No absolute paths, scripts, URLs, automatic opening or other actions. File results stay on the device and cannot be used in other expressions.';
  function validate(b){
   fields(b,'type label glob title subtitle action wide');
@@ -552,7 +523,7 @@ const FolderCards=(()=>{
   }
   controls();
  }
- return {mount,validate,example,instructions};
+ return {mount,validate,instructions};
 })();
 function validate(t){
   fields(t,'place title blocks options accent columns');
@@ -1037,56 +1008,17 @@ function showReceipt(result){
   $('receipt').hidden=false;
   $('receipt').scrollIntoView({block:'nearest'});
 }
-// Send an isolated programming exercise through the same model and installer
-// used for real tools. Never include a draft, saved values, email or app data.
-let featureTest=null;
-function testFeature(){
-  if(!online||pending||!$('model').value||loadProblem)return;
-  const random=crypto.getRandomValues(new Uint32Array(2)),a=2+random[0]%13,b=1+random[1]%9;
-  const title='Counter '+id().slice(0,8),step=a+b;
-  const request={title,a,b};
-  featureTest={title,step,selected,model:$('model').value};
-  $('feature-result').hidden=true;
-  clearReceipt();
-  command('extend',{model:featureTest.model,input:JSON.stringify(request),
-    instructions:'Build a JSON counter. Return only JSON. Replace TITLE with the exact title in the input. Replace STEP with the integer sum of a and b, not a string or an expression. Use exactly this structure: {"title":"TITLE","place":"home","blocks":[{"type":"program","key":"count","init":{"n":0},"view":[{"type":"text","text":"$n"},{"type":"button","label":"Add","set":{"n":["+","$n",STEP]}}]}]}'});
-  if(pending!=='extend')featureTest=null;
-}
-function verifyFeature(tool,test){
-  const {title,step,model}=test;
-  const expected={title,place:'home',blocks:[{type:'program',key:'count',init:{n:0},
-    view:[{type:'text',text:'$n'},{type:'button',label:'Add',set:{n:['+','$n',step]}}]}]};
-  // Reject extra fields and actions before rendering, regardless of JSON key order.
-  function matches(a,b){
-    return a===b||a!=null&&b!=null&&typeof a==='object'&&typeof b==='object'&&
-      Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
-      Object.keys(b).every(k=>own(a,k)&&matches(a[k],b[k]));
-  }
-  check(online&&test.selected===selected&&matches(tool,expected),'The test reply did not match the requested counter.');
-  const item={id:id(),enabled:true,tool:validate(tool),states:{}};
-  const view=card(item,true);
-  view.querySelector('.program-view button').click();
-  check(view.querySelector('.program-view').firstElementChild.textContent===String(step),'The button did not work.');
-  const before=items;
-  transact([...items,item]);
-  try{
-    // Exercise the real non-preview save path and decode the persisted result.
-    card(item).querySelector('.program-view button').click();
-    const saved=decode(localStorage.getItem(key)).find(v=>v.id===item.id);
-    check(saved&&dataFor(saved).count.n===step,'The value did not survive a read back.');
-    refresh();manage();
-  }catch(e){
-    transact(before,false);refresh();manage();throw e;
-  }
-  $('account-box').open=true;
-  const result=$('feature-result');
-  result.textContent='Feature verified · '+model+' · '+title+' was installed, ran and saved '+step+'. Close this panel to try it. Undo removes it. Billing source unknown.';
-  result.dataset.result='passed';result.hidden=false;
-  result.scrollIntoView({block:'nearest'});
+// Only a deliberate Apply request can install the matching model reply.
+let applyNext=false,applyReply=false;
+function confirmTool(title){
+  const note=E('div',title+' saved. Undo in My snippets.');
+  note.setAttribute('role','status');
+  Object.assign(note.style,{position:'fixed',bottom:'16px',left:'5%',right:'5%',background:'#172e32',color:'#fff',padding:'12px',borderRadius:'12px',textAlign:'center',pointerEvents:'none',zIndex:2147483646});
+  document.body.append(note);
+  setTimeout(()=>note.remove(),3600);
 }
 function command(op,payload={}){
-  if(op!=='extend')featureTest=null;
-  if(dialog&&$('feature-result')&&op!=='usage')$('feature-result').hidden=true;
+  applyReply=op==='extend'&&applyNext;
   if(!window.Plan||pending&&op!=='cancel')return;
   if(['checkPlan','status','login','signOut','select','textModels'].includes(op))clearReceipt();
   pending=op;
@@ -1116,6 +1048,8 @@ function controls(){
   $('test').textContent='Test connection · '+($('model').selectedOptions[0]?.textContent||'ChatGPT');
   if($('test-info').hidden)clearReceipt();
   $('send').disabled=busy||!$('model').value||!$('ask').value.trim();
+  $('apply-chat').hidden=!online;
+  $('apply-chat').disabled=$('send').disabled;
   $('account-name').textContent=online?'ChatGPT connected':window.Plan?'Connect ChatGPT':'Offline workshop';
   if(!online||pending&&pending!=='extend')$('account-box').open=true;
 }
@@ -1123,8 +1057,8 @@ function receive({detail:d}){
   if(!dialog?.open||!d)return;
   if(d.type==='progress'){if(pending==='login')$('status').textContent=d.message;return}
   if(!pending||d.type!==pending)return;
-  const testing=featureTest;
-  featureTest=null;
+  const applying=applyReply&&d.type==='extend'&&d.selected===selected;
+  applyReply=false;
   pending='';
   selected=d.selected??-1;
   account=d.accounts?.[selected]||null;
@@ -1142,7 +1076,7 @@ function receive({detail:d}){
   if(exceeded){
     $('account-box').open=true;
     $('credits').open=true;
-    $('retry').hidden=!!testing||d.type!=='extend'||!online;
+    $('retry').hidden=d.type!=='extend'||!online;
     $('status').textContent='ChatGPT reached a plan or app limit. Check the app limit and credit settings, then retry. No changes applied.';
     $('credits').scrollIntoView({block:'start'});
     return;
@@ -1166,9 +1100,15 @@ function receive({detail:d}){
   if(d.type==='extend'){
     try{
       const response=JSON.parse(d.result.trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,''));
-      if(testing){verifyFeature(response,testing);return}
       if(string(response.explanation,500)){tell(response.explanation);return}
       propose(response);
+      // Family records, project edits and external actions retain their reviews.
+      if(applying&&draft&&!['changes','operations','op'].some(k=>own(response,k))
+          && Array.isArray(draft.blocks)&&!draft.blocks.some(b=>b.type==='button'&&b.action)){
+        const title=draft.title;
+        install();
+        confirmTool(title);
+      }
     }catch(e){tell('No changes made. '+(e instanceof SyntaxError?'The response was incomplete.':e.message)+' Try simplifying your request.')}
   }else if(online&&!available.length&&['status','login','select'].includes(d.type))command('textModels');
 }
@@ -1203,7 +1143,7 @@ function edit(which=''){
   const current=items.find(i=>i.id===which);
   $('ask').value='';$('ask').placeholder=current?'What should change in this snippet?':cfg.examples[0]?.ask||'Describe a tool you want…';
   $('target').textContent=current?'Editing '+current.tool.title:'What would you like to change?';
-  $('send').textContent=current?'Revise with ChatGPT':'Design with ChatGPT';
+  $('send').textContent='Preview first';
   $('new').hidden=!current;$('json').value=current?JSON.stringify(current.tool,null,2):'';
   $('source').open=false;
   if(current)propose(current.tool);
@@ -1292,7 +1232,8 @@ function makeDialog(){
     '<div class="ws-line"><div id="ws-status" role="status"></div><button id="ws-cancel" hidden>Cancel</button></div>'+
     '<label for="ws-ask" id="ws-target"></label><textarea id="ws-ask" rows="3" maxlength="3000"></textarea>'+
     '<select data-net id="ws-model" aria-label="Agent model" hidden></select>'+
-    '<button data-net class="ws-primary" id="ws-send" hidden>Design with ChatGPT</button>'+
+    '<button data-net class="ws-primary" id="ws-apply-chat" hidden>Apply with ChatGPT</button>'+
+    '<button data-net class="ws-link" id="ws-send" hidden>Preview first</button>'+
     '<p id="ws-disclosure">Only your request, app capabilities and the snippet you’re editing go to OpenAI. Saved input values stay here.</p>'+
     '<div id="ws-message" role="status" class="ws-message"></div>'+
     '<div id="ws-proposal" hidden><div id="ws-preview"></div><button id="ws-install" class="ws-primary"></button>'+
@@ -1337,13 +1278,14 @@ function makeDialog(){
   });
   again.id='ws-retry';again.hidden=true;
   limits.append(again);
-  const feature=B('Test a feature',safe(testFeature));
-  feature.id='ws-feature';feature.setAttribute('data-net','');
-  const result=E('p');result.id='ws-feature-result';result.hidden=true;result.setAttribute('role','status');
-  $('test-info').append(feature,E('p','Ask the selected model to build a counter, install it and press Add once. This can use credits. No draft or personal data is sent.'),result);
   $('account-box').append(limits);
 
   $('cancel').onclick=()=>command('cancel');
+  $('apply-chat').onclick=()=>{
+    if(pending||!online||$('send').disabled)return;
+    applyNext=true;
+    try{$('send').click()}finally{applyNext=false}
+  };
   $('send').onclick=safe(()=>{
     const request=$('ask').value.trim();
     if(!request||pending)return;
@@ -1398,7 +1340,7 @@ function setup(config){
   family=cfg.name==='Ancestral';loom=cfg.name==='Optimal';
   document.body.classList.add(family?'ws-family':'ws-loom');
   styleConfig();
-  cfg.examples.push(Mini.example,Mini.trail,FolderCards.example);
+  cfg.examples.push(Mini.example);
   key='workshop.v1.'+cfg.name;
   try{
     const raw=localStorage.getItem(key);
