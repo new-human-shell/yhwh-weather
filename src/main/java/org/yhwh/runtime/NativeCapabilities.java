@@ -106,6 +106,7 @@ public final class NativeCapabilities implements AutoCloseable {
         final String op;
         final Callback callback;
         final Set<String> permissions = new LinkedHashSet<>();
+        boolean pendingResourceGrant;
         String phase = "review";
         AlertDialog review;
         Runnable cleanup;
@@ -231,7 +232,7 @@ public final class NativeCapabilities implements AutoCloseable {
                 String reason=validate(call);
                 boolean missing=false;
                 for(String name:call.permissions)if(owner.checkSelfPermission(name)!=PackageManager.PERMISSION_GRANTED)missing=true;
-                if(!systemServices.writes(request) && ((missing&&!writingRow(call.op)) || approvedRead(call) || one(call.op,"permission","page","readDocument","writeDocument","intent","serviceCatalog","service"))){
+                if(!systemServices.writes(request) && ((missing&&call.pendingResourceGrant&&!writingRow(call.op)) || approvedRead(call) || one(call.op,"permission","page","readDocument","writeDocument","intent","serviceCatalog","service"))){
                     requestPermissions(call);return;
                 }
                 String permissions=call.permissions.isEmpty()?"":"\n\nPermissions: "+android.text.TextUtils.join(", ",call.permissions);
@@ -247,11 +248,6 @@ public final class NativeCapabilities implements AutoCloseable {
 
     private void collectPermissions(Call call) throws JSONException {
         JSONObject r=call.request;
-        if(r.has("permissions")){
-            JSONArray names=r.getJSONArray("permissions");
-            need(names.length()<=8,"Request up to eight permissions at a time.");
-            for(int i=0;i<names.length();i++)call.permissions.add(names.getString(i));
-        }
         if(call.op.equals("permission")&&r.has("permission"))call.permissions.add(required(r,"permission",160));
         if(call.op.equals("location"))call.permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         if(call.op.equals("query")||writingRow(call.op)){
@@ -265,6 +261,14 @@ public final class NativeCapabilities implements AutoCloseable {
             int type=r.getInt("type");
             if(Build.VERSION.SDK_INT>=29&&(type==Sensor.TYPE_STEP_COUNTER||type==Sensor.TYPE_STEP_DETECTOR))call.permissions.add(ACTIVITY);
             if(type==Sensor.TYPE_HEART_RATE)call.permissions.add(Build.VERSION.SDK_INT>=36 && owner.getApplicationInfo().targetSdkVersion>=36 ? "android.permission.health.READ_HEART_RATE" : BODY);
+        }
+        for(String permission:call.permissions){
+            if(owner.checkSelfPermission(permission)!=PackageManager.PERMISSION_GRANTED)call.pendingResourceGrant=true;
+        }
+        if(r.has("permissions")){
+            JSONArray names=r.getJSONArray("permissions");
+            need(names.length()<=8,"Request up to eight permissions at a time.");
+            for(int i=0;i<names.length();i++)call.permissions.add(names.getString(i));
         }
         if(call.permissions.contains(Manifest.permission.ACCESS_FINE_LOCATION))call.permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         for(String name:call.permissions)need(declared.contains(name),"Permission is unavailable in this installed app: "+name);
@@ -622,13 +626,6 @@ public final class NativeCapabilities implements AutoCloseable {
     private static boolean writingRow(String op){return op.equals("insertRow")||op.equals("updateRow");}
     private String rowReview(Call c)throws JSONException{
         Uri uri=queryUri(c.request);
-        if(c.op.equals("updateRow")){
-            String last=uri.getLastPathSegment();
-            boolean numbered=last!=null&&last.matches("[0-9]+");
-            String type=numbered?null:owner.getContentResolver().getType(uri);
-            need(numbered||(type!=null&&type.startsWith("vnd.android.cursor.item/")),
-                    "Choose the URI of one record to change.");
-        }
         android.content.ContentValues values=rowValues(c.request);
         StringBuilder review=new StringBuilder(c.op.equals("insertRow")?"Add a record to ":"Change the record at ").append(uri).append("?");
         for(String key:values.keySet()){
@@ -648,6 +645,10 @@ public final class NativeCapabilities implements AutoCloseable {
                     need(created!=null,"The provider did not confirm a new record.");
                     result=success(obj("uri",created.toString()));
                 }else{
+                    // Ask after any OS grant. Even numbered paths can identify a collection.
+                    String mime=owner.getContentResolver().getType(uri);
+                    need(mime!=null&&mime.startsWith("vnd.android.cursor.item/"),
+                            "The provider must identify this URI as one record before it can be changed.");
                     int changed=owner.getContentResolver().update(uri,values,null,null);
                     result=success(obj("changed",changed));
                 }
