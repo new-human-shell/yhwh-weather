@@ -406,6 +406,154 @@ const Mini=(()=>{
  return {validate,bind,restore,example,trail,instructions};
 })();
 /* end mini-programs */
+
+// File listings live only in this view. The snippet contains a glob and
+// presentation rules. Native file handles, rows and paths never enter state.
+const FolderCards=(()=>{
+ const pageSize=50;
+ const example={title:'Video shelf',ask:'List every MP4 under a folder I choose. Let me play any result.',
+  tool:{title:'Video shelf',place:'home',blocks:[
+   {type:'files',label:'Videos',glob:'*.mp4',title:'{name}',subtitle:'{path} · {sizeHuman}',action:'Play',wide:true}
+  ]}};
+ const instructions='For recursive local folder listings use a top-level files block, e.g. '+JSON.stringify(example.tool.blocks[0])+
+  '. The user picks a folder on Android. glob is a case-insensitive wildcard (* and ?) matched against each filename, or relative path if it contains /. Use * for all files. Rows stream in pages. title and subtitle allow {name}, {path}, {mime}, {size} in bytes and {sizeHuman}. action is a short button label like Play or Open. It only opens a file in its Android viewer. No absolute paths, scripts, URLs, automatic opening or other actions. File results stay on the device and cannot be used in other expressions.';
+ function validate(b){
+  fields(b,'type label glob title subtitle action wide');
+  if(b.glob===undefined)b.glob='*';
+  if(b.label===undefined)b.label='Files';
+  check(string(b.label,90)&&string(b.glob,256)&&!/^\//.test(b.glob)&&!/[\\\x00-\x1f\x7f]/.test(b.glob)&&
+   !b.glob.split('/').some(x=>x==='..'||x==='.'),'Use a relative file filter such as *.mp4.');
+  if(b.wide!==undefined)check(typeof b.wide==='boolean');
+  if(b.action!==undefined)check(string(b.action,32),'Use a short label for opening files.');
+  for(const k of ['title','subtitle'])if(b[k]!==undefined){
+   check((k==='subtitle'&&b[k]==='')||string(b[k],240)&&
+     !/[{}]/.test(b[k].replace(/\{(name|path|mime|size|sizeHuman)\}/g,'')),'Choose valid file row fields.');
+  }
+ }
+ function readable(n){
+  if(n<0)return 'Size unknown';
+  const unit=Math.min(4,Math.floor(Math.log2(Math.max(1,n))/10));
+  return (n/1024**unit).toFixed(unit?1:0)+' '+['B','KiB','MiB','GiB','TiB'][unit];
+ }
+ function render(template,file){
+  return template.replace(/\{(name|path|mime|size|sizeHuman)\}/g,(_,k)=>
+   k==='sizeHuman'?readable(file.size):k==='size'&&file.size<0?'Unknown':String(file[k]));
+ }
+ let active=null;
+ function mount(root,b,preview){
+  root.classList.add('ws-wide');
+  const host=window.FolderStream;
+  const tag=(el,k)=>{el.dataset.files=k;return el};
+  const button=(s,k,fn)=>tag(B(s,fn),k);
+  const choose=button('Choose folder','choose',begin);
+  const cancel=button('Cancel','cancel',()=>stop('Cancelled'));
+  const previous=button('Previous','previous',()=>move(-1));
+  const next=button('Next','next',()=>move(1));
+  const rows=tag(E('div'),'rows'),status=tag(E('div'),'status');
+  const heading=E('div',null,'ws-line'),pager=E('div',null,'ws-line');
+  const detail=E('small',b.glob+' · All subfolders');
+  const message=tag(E('small'),'message');
+  status.setAttribute('role','status');
+  status.setAttribute('aria-live','polite');
+  for(const el of [root,rows,status,heading,pager,detail,message]){
+   Object.assign(el.style,{minWidth:'0',maxWidth:'100%',overflowWrap:'anywhere'});
+  }
+  Object.assign(rows.style,{maxHeight:'48vh',overflowY:'auto',overscrollBehavior:'contain'});
+  Object.assign(root.style,{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:'8px'});
+  Object.assign(status.style,{fontSize:'.9em',fontVariantNumeric:'tabular-nums'});
+  heading.append(E('strong',b.label),detail);
+  heading.style.flexWrap='wrap';
+  pager.append(previous,next);
+  root.append(heading,choose,cancel,status,message,rows,pager);
+  let token='',phase='',page=0,files=[],skipped=0,observer=null,scheduled=false;
+  function busy(){return phase==='Choosing folder'||phase==='Scanning'}
+  function controls(){
+   choose.disabled=preview||!host||busy();
+   cancel.hidden=!busy();
+   choose.hidden=busy();
+   rows.hidden=!files.length;pager.hidden=files.length<=pageSize;
+   previous.disabled=page===0;next.disabled=(page+1)*pageSize>=files.length;
+   const n=files.length;
+   status.textContent=preview?'Install to choose a folder.':!host?'Open this tool in the Android app.':
+    !phase?'Choose a folder to list its files here.':phase+' · '+n+(n===1?' file':' files')+
+     (skipped?' · '+skipped+' skipped':'')+(n>pageSize?' · '+(page*pageSize+1)+'–'+Math.min((page+1)*pageSize,n):'');
+   message.hidden=!message.textContent;
+  }
+  function draw(){
+   scheduled=false;
+   if(!token)return;
+   const first=page*pageSize,end=Math.min(first+pageSize,files.length);
+   const fragment=document.createDocumentFragment();
+   for(let i=first+rows.childElementCount;i<end;i++){
+    const f=files[i],session=token;
+    const item=E('div',null,'ws-file-row');
+    Object.assign(item.style,{display:'grid',gap:'4px',padding:'10px 0',borderTop:'1px solid var(--ws-edge)',minWidth:'0'});
+    const title=E('strong',render(b.title||'{name}',f));
+    title.dir='auto';item.append(title);
+    if(b.subtitle!==''){
+     const subtitle=E('small',render(b.subtitle??'{path} · {sizeHuman}',f));
+     subtitle.dir='auto';subtitle.style.color='var(--ws-sub)';item.append(subtitle);
+    }
+    const open=button(b.action||'Open','open',()=>{
+     if(!token||session!==token||!item.isConnected)return;
+     message.textContent='';
+     try{host.open(token,f.key)}catch{message.textContent='Could not open this file.'}
+     controls();
+    });
+    open.setAttribute('aria-label',(b.action||'Open')+' '+f.name);
+    item.append(open);fragment.append(item);
+   }
+   rows.append(fragment);controls();
+  }
+  function move(delta){
+   const target=page+delta;
+   if(target<0||target*pageSize>=files.length)return;
+   page=target;rows.replaceChildren();rows.scrollTop=0;draw();
+  }
+  function stop(reason){
+   const old=token,n=files.length;
+   token='';phase=reason;files=[];page=0;skipped=0;rows.replaceChildren();
+   if(active===stop)active=null;
+   observer?.disconnect();observer=null;
+   window.removeEventListener('folder-result',receive);
+   message.textContent='';controls();
+   status.textContent=reason+(n?' · '+n+' found':'');
+   if(old)try{host.cancel(old)}catch{}
+  }
+  function receive({detail:d}){
+   if(!token||!d||d.id!==token)return;
+   if(!root.isConnected){stop('Closed');return}
+   if(d.type==='error'&&(d.opening||phase==='Done')){
+    message.textContent=String(d.message||'Could not open this file.');controls();return;
+   }
+   if(!busy())return;
+   if(d.type==='cancelled'){stop('Cancelled');return}
+   if(d.type==='error'){stop('Folder unavailable');message.textContent=String(d.message||'Try another folder.');message.hidden=false;return}
+   if(!['start','batch','done'].includes(d.type))return;
+   if(Number.isSafeInteger(d.skipped)&&d.skipped>=0)skipped=d.skipped;
+   if(Array.isArray(d.files))for(const f of d.files){
+    if(!f||typeof f.key!=='string'||!f.key||typeof f.name!=='string')continue;
+    files.push({key:f.key,name:f.name,path:typeof f.path==='string'?f.path:f.name,
+     size:Number.isFinite(f.size)?f.size:-1,mime:typeof f.mime==='string'?f.mime:'application/octet-stream'});
+   }
+   phase=d.type==='done'?'Done':'Scanning';
+   if(phase==='Done'&&active===stop)active=null;
+   if(!scheduled){scheduled=true;requestAnimationFrame(draw)}
+  }
+  function begin(){
+   if(preview||!host||busy()||!root.isConnected)return;
+   if(active)active('Previous list closed');
+   if(token)stop('Previous list closed');
+   active=stop;token=id();phase='Choosing folder';message.textContent='';
+   observer=new MutationObserver(()=>{if(!root.isConnected)stop('Closed')});
+   observer.observe(document.body,{childList:true,subtree:true});
+   window.addEventListener('folder-result',receive);controls();
+   try{host.pick(token,b.glob)}catch{stop('Could not open the folder picker.')}
+  }
+  controls();
+ }
+ return {mount,validate,example,instructions};
+})();
 function validate(t){
   fields(t,'place title blocks options accent columns');
   check(string(t.title,60)&&string(t.place)&&own(cfg.places,t.place),'Use a title and a supported screen.');
@@ -435,6 +583,7 @@ function validate(t){
     for(let i=1;i<e.length;i++)expr(e[i],depth+1);
   }
   for(const b of t.blocks){
+    if(b.type==='files'){FolderCards.validate(b);continue}
     if(b.type==='program'){
       check(!keys.has(b.key)&&!refs.has(b.key),'Choose a unique program key.');
       Mini.validate(b);keys.add(b.key);continue;
@@ -680,6 +829,7 @@ function card(item,preview=false){
   for(const b of t.blocks){
     const row=E('div',null,'ws-field ws-'+b.type+(b.wide?' ws-wide':'')),k=b.key;
     grid.append(row);
+    if(b.type==='files'){FolderCards.mount(row,b,preview);continue}
     if(b.type==='program'){
       row.classList.add('ws-wide');
       updates.push(Mini.bind(row,b,()=>state[k],()=>cfg.read(),value=>save({[k]:value})));
@@ -859,6 +1009,7 @@ function instructions(){
     'button: label and either action + args object with all required literal arguments (numeric args can be expressions) OR set object mapping local numeric input keys to expressions. State updates are simultaneous. Keys unique, begin lowercase a-z, then letters/digits/underscore, <=32 chars, distinct from metrics. button cannot execute anything except the declared actions or set.',
     'An expr is a number, a numeric variable name string, or prefix JSON array, e.g. ["*",["+",1,"price"],2]. Binary operators + - * / % > < >= <= = != min max and or. Unary abs round ceil floor not. Ternary ["if", condition, then, else]. Never infix or object notation. Labels must be brief. Provide working behavior, no filler. Use same language as request.',
     Mini.instructions,
+    FolderCards.instructions,
     'Example for this app: '+JSON.stringify(cfg.examples[0]?.tool)
   ].join('\n');
 }
@@ -1035,7 +1186,7 @@ function propose(tool){
   }
   const current=items.find(i=>i.id===editing);
   if(t.blocks.length)preview.append(card({tool:t,states:current?clone(current.states):{}},true));
-  for(const b of t.blocks)if(b.action)preview.append(E('small',b.label+' → '+cfg.actions[b.action].label+' '+Object.values(b.args).join(' · '),'ws-action'));
+  for(const b of t.blocks)if(b.type==='button'&&b.action)preview.append(E('small',b.label+' → '+cfg.actions[b.action].label+' '+Object.values(b.args).join(' · '),'ws-action'));
   draft=t;importing=null;
   $('json').value=JSON.stringify(t,null,2);
   $('install').textContent=editing?'Save changes':'Add to '+cfg.name;
@@ -1247,7 +1398,7 @@ function setup(config){
   family=cfg.name==='Ancestral';loom=cfg.name==='Optimal';
   document.body.classList.add(family?'ws-family':'ws-loom');
   styleConfig();
-  cfg.examples.push(Mini.example,Mini.trail);
+  cfg.examples.push(Mini.example,Mini.trail,FolderCards.example);
   key='workshop.v1.'+cfg.name;
   try{
     const raw=localStorage.getItem(key);
