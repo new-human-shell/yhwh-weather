@@ -386,7 +386,7 @@ const Mini=(()=>{
 const FolderCards=(()=>{
  const pageSize=50;
  const instructions='For recursive local folder listings use a top-level files block, e.g. '+JSON.stringify({type:'files',label:'Choose files',glob:'*',title:'{name}',subtitle:'{path}',action:'Open'})+
-  '. The user picks a folder on Android. glob is a case-insensitive wildcard (* and ?) matched against each filename, or relative path if it contains /. Use * for all files. Rows stream in pages. title and subtitle allow {name}, {path}, {mime}, {size} in bytes and {sizeHuman}. action is a short button label like Play or Open. It only opens a file in its Android viewer. No absolute paths, scripts, URLs, automatic opening or other actions. File results stay on the device and cannot be used in other expressions.';
+  '. The user picks a folder on Android. glob is a case-insensitive wildcard (* and ?) matched against each filename, or relative path if it contains /. Use * for all files. Rows stream in pages. title and subtitle allow {name}, {path}, {mime}, {size} in bytes and {sizeHuman}. action is a short button label like Play or Open. It only opens a file in its Android viewer. No absolute paths, scripts, URLs, automatic opening or other actions. For custom computation over folder metadata use a plugin scanFolder control.';
  function validate(b){
   fields(b,'type label glob title subtitle action wide');
   if(b.glob===undefined)b.glob='*';
@@ -539,11 +539,12 @@ const Plugins=(()=>{
    });
  };
  const ident=k=>typeof k==='string'&&/^[A-Za-z][a-zA-Z0-9_]{0,47}$/.test(k)&&!(k in {});
- const device={location:'Use approximate location',readText:'Choose text file',saveText:'Save text file',shareText:'Review and share text'};
+ const device={location:'Use approximate location',readText:'Choose text file',saveText:'Save text file',shareText:'Review and share text',scanFolder:'Choose folder to scan'};
  const instructions=[
   'Prefer native changes when the user wants the app itself changed. For ANY new computation, workflow, data model or interactive view beyond fixed controls, build it with a plugin. Combine real app options, rules and plugin blocks. Do not refuse because a feature is missing from examples. Do not fake unsupported native effects.',
   'Plugin block: {"type":"plugin","key":"main","init":{},"code":"if(event.id===\'add\')state.n=(state.n||0)+1; return [{type:\'text\',text:String(state.n||0)},{type:\'button\',label:\'Add\',id:\'add\'}]"} inside blocks. key must be a stable alphanumeric identifier. code is a synchronous JS function BODY encoded as a JSON string. Use normal JS, loops, functions, sort, dates, regex and math. No DOM, fetch, device APIs, imports, HTML or globals. Arguments state (mutable saved JSON object, initial keys from init), event={id,value,fields} (id empty on render, fields contains current form values), metrics (local), app (name,places,actions,options), now (epoch ms). Return an array of controls. Change state only on an event. Keep returned controls and outputs valid even on first render. Use stable keys when revising.',
   'Controls: string or {type:"text"|"heading",text}, {type:"input"|"number"|"note"|"check",id,label,value}, {type:"select",id,label,value,options:[strings]}, {type:"button",id,label}, {type:"row"|"group",children:[controls]}, {type:"table",rows:[[strings/numbers]]}, {type:"chart",label,values:[numbers]}, {type:"drawing",width,height,shapes:[{type:"line",x,y,x2,y2,color,width?}|{type:"circle",x,y,r,color}|{type:"rect",x,y,w,h,color}|{type:"text",x,y,text,color,size?}]}. Colors #RRGGBB. Each input change or button click runs code again with its id. Inputs can use event.fields on next button click. Keep id stable. A top-level return {view:[controls],state} is also accepted.',
+  'To process files in a user-chosen folder, return {type:"device",action:"scanFolder",id,label,glob:"*"}. A tap opens the Android folder picker. Handle event.id for each phase of event.value: start resets your accumulator, batch contains files with name, relative path, MIME type (mime) and size in bytes (-1 if unknown), done has skipped count. Count, filter, group or sum batches in state. Return a view every time. Only the completed scan is saved. No file contents or handles are returned.',
   'Phone controls only respond to taps after installation: {type:"device",id,label,action:"location"|"readText"|"saveText"|"shareText",text?,name?}. For save/share set text, optionally name for save. The next event.value is {latitude,longitude} approximate, {text} for picked UTF-8 file up to 240 KB, {saved:true} for save, or {} for share. Do not save sensitive values unnecessarily. For existing native actions use {type:"action",action,args,label}. For computed edits or settings, return {type:"change",label,change:complete valid app proposal}, the user reviews before applying. No action can run automatically. Never put credentials in code.'
  ].join('\n');
  function validateBlock(b){
@@ -648,6 +649,7 @@ const Plugins=(()=>{
      }
      if(kind==='device'){
        fail(own(device,d.action)&&ident(key),'Unknown phone action.');
+       if(d.action==='scanFolder')FolderCards.validate({type:'files',glob:d.glob??'*'});
        const btn=E('button',device[d.action]+(d.label?' · '+label(d.label):''));btn.type='button';btn.disabled=preview;
        btn.onclick=()=>dispatch({id:key,fields:fieldsNow()},d);
        return btn;
@@ -688,8 +690,69 @@ const Plugins=(()=>{
  function bind(container,b,preview,read,write){
    let last,seq=0,waiting=null;
    const screen=E('div'),note=E('small','Starting tool…');note.setAttribute('role','status');container.append(screen,note);
+   function scanFolder(event, control) {
+     const host = window.FolderStream;
+     if (preview || !host || typeof host.pickForTool !== 'function') {
+       note.textContent = 'Open the installed tool in an updated Android app to choose a folder.';
+       return;
+     }
+
+     const token = id();
+     waiting = token;
+     const serial = ++seq;
+     let state = restore(b, read());
+     let count = 0;
+     let queue = Promise.resolve();
+     const cancel = B('Cancel scan', () => close('Folder scan cancelled.'));
+     const observer = new MutationObserver(() => {
+       if (!container.isConnected) close('');
+     });
+     function close(message) {
+       if (waiting !== token) return;
+       waiting = null;
+       window.removeEventListener('folder-result', receive);
+       observer.disconnect();
+       cancel.remove();
+       note.textContent = message;
+       try { host.cancel(token); } catch {}
+     }
+     async function consume(detail) {
+       if (waiting !== token) return;
+       if (serial !== seq || !container.isConnected) { close(''); return; }
+       const files = detail.files || [];
+       const value = {phase:detail.type, files, skipped:detail.skipped || 0};
+       const out = await run(b, state, {...event, value});
+       if (waiting !== token || serial !== seq || !container.isConnected) { close(''); return; }
+       state = out.state;
+       count += files.length;
+       if (detail.type === 'done') {
+         const result = render(out.view, false, invoke);
+         close('');
+         last = JSON.stringify(state);
+         write(state);
+         if (serial === seq) screen.replaceChildren(result);
+       } else {
+         note.textContent = 'Scanning folder · ' + count + ' matching files';
+         if (detail.type === 'batch') host.acknowledgeBatch(token);
+       }
+     }
+     function receive({detail}) {
+       if (waiting !== token || detail?.id !== token) return;
+       if (detail.type === 'cancelled') { close('Folder scan cancelled.'); return; }
+       if (detail.type === 'error') { close(detail.message || 'Could not read this folder.'); return; }
+       if (!['start', 'batch', 'done'].includes(detail.type)) return;
+       queue = queue.then(() => consume(detail)).catch(error => close('Folder scan stopped. ' + label(error.message)));
+     }
+     container.append(cancel);
+     note.textContent = 'Choose a folder in Android Files.';
+     observer.observe(document.body, {childList:true, subtree:true});
+     window.addEventListener('folder-result', receive);
+     try { host.pickForTool(token, control.glob ?? '*'); }
+     catch { close('Could not open the folder picker.'); }
+   }
    function invoke(event,d){
      if(!container.isConnected||waiting)return;
+     if(d?.action==='scanFolder'){scanFolder(event,d);return}
      if(d){
        if(preview||!window.DeviceTools){note.textContent='Install and open the tool on Android to use this action.';return}
        const token=id();
@@ -1527,8 +1590,15 @@ function makeDialog(){
     if(!request||pending)return;
     lastModel=$('model').value;
     const input=JSON.stringify({request,revise:draft||items.find(i=>i.id===editing)?.tool||null});
+    // Check both the input and the encoded Android message before dropping
+    // the preview. Large imported tools may run locally but not fit in chat.
+    const payload={model:lastModel,instructions:instructions(),input};
+    if(input.length>74000||payload.instructions.length>49000||JSON.stringify(payload).length>150000){
+      tell('This edit is too large to send. Shorten the request or split the tool into smaller parts. Nothing was sent.');
+      return;
+    }
     tell('');
-    command('extend',{model:lastModel,instructions:instructions(),input});
+    command('extend',payload);
   });
   $('check').onclick=safe(()=>propose(JSON.parse($('json').value)));
   $('json').oninput=clearProposal;

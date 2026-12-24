@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Folder access belongs to this Activity. Only metadata and temporary opaque
@@ -65,14 +66,36 @@ public final class FolderStream {
         final String id, glob;
         final CancellationSignal signal = new CancellationSignal();
         final Map<String,FileRef> refs = new ConcurrentHashMap<>();
+        // A tool folds one batch at a time into private state. Directory listings
+        // keep their original streaming and per-file opening behavior.
+        final Semaphore applied;
         final Semaphore slots = new Semaphore(3);
         volatile boolean stopped;
         Uri tree;
         Future<?> task;
-        Scan(String id, String glob) { this.id = id; this.glob = glob; }
+        Scan(String id, String glob, boolean forTool) {
+            this.id = id;
+            this.glob = glob;
+            this.applied = forTool ? new Semaphore(0) : null;
+        }
+    }
+
+    @JavascriptInterface public void pickForTool(String id, String glob) {
+        pick(id, glob, true);
+    }
+
+    @JavascriptInterface public void acknowledgeBatch(String id) {
+        ui.post(() -> {
+            Scan scan = live.get(id);
+            if (scan != null && scan.applied != null) scan.applied.release();
+        });
     }
 
     @JavascriptInterface public void pick(String id, String glob) {
+        pick(id, glob, false);
+    }
+
+    private void pick(String id, String glob, boolean forTool) {
         if (id == null || !id.matches("[A-Za-z0-9_-]{1,96}")) return;
         ui.post(() -> {
             if (closed) return;
@@ -83,7 +106,7 @@ public final class FolderStream {
                 send(id, "error", "Choose a relative file pattern up to 256 characters.", false);
                 return;
             }
-            Scan scan = new Scan(id, glob);
+            Scan scan = new Scan(id, glob, forTool);
             live.put(id, scan);
             queue.addLast(scan);
             nextPicker();
@@ -248,10 +271,14 @@ public final class FolderStream {
                         if (!matches(scan.glob, name, path)) continue;
                         if (mime == null || mime.isEmpty()) mime = "application/octet-stream";
                         long bytes = size < 0 || c.isNull(size) ? -1 : Math.max(-1, c.getLong(size));
-                        String key = UUID.randomUUID().toString();
-                        scan.refs.put(key, new FileRef(document, mime));
-                        batch.put(new JSONObject().put("key", key).put("name", name).put("path", path)
-                                .put("size", bytes).put("mime", mime));
+                        JSONObject file = new JSONObject().put("name", name).put("path", path)
+                                .put("size", bytes).put("mime", mime);
+                        if (scan.applied == null) {
+                            String key = UUID.randomUUID().toString();
+                            scan.refs.put(key, new FileRef(document, mime));
+                            file.put("key", key);
+                        }
+                        batch.put(file);
                         weight += name.length() + path.length() + mime.length() + 128;
                         long now = android.os.SystemClock.elapsedRealtime();
                         if (last == 0 || batch.length() >= 48 || weight >= 32768 || now - last >= 80) {
@@ -278,7 +305,7 @@ public final class FolderStream {
             if (!scan.stopped) emit(scan, "done", null, skipped);
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
-        } catch (RuntimeException | JSONException unreadable) {
+        } catch (RuntimeException | JSONException | java.util.concurrent.TimeoutException unreadable) {
             ui.post(() -> {
                 if (!closed && live.get(scan.id) == scan) {
                     live.remove(scan.id);
@@ -289,7 +316,7 @@ public final class FolderStream {
     }
 
     // Bound the number of undelivered batches without limiting total results.
-    private void emit(Scan scan, String type, JSONArray files, int skipped) throws JSONException, InterruptedException {
+    private void emit(Scan scan, String type, JSONArray files, int skipped) throws JSONException, InterruptedException, java.util.concurrent.TimeoutException {
         if (scan.stopped) return;
         JSONObject event = new JSONObject().put("id", scan.id).put("type", type).put("skipped", skipped);
         if (files != null) event.put("files", files);
@@ -303,6 +330,9 @@ public final class FolderStream {
             try { web.evaluateJavascript(js, ignored -> scan.slots.release()); }
             catch (RuntimeException destroyed) { scan.slots.release(); }
         });
+        if (scan.applied != null && files != null && !scan.applied.tryAcquire(45, TimeUnit.SECONDS)) {
+            throw new java.util.concurrent.TimeoutException("Folder scan stopped responding.");
+        }
     }
 
     private void send(String id, String type, String message, boolean opening) {
