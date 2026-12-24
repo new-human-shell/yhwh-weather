@@ -1106,8 +1106,11 @@ function receive({detail:d}){
       if(applying&&draft&&!['changes','operations','op'].some(k=>own(response,k))
           && Array.isArray(draft.blocks)&&!draft.blocks.some(b=>b.type==='button'&&b.action)){
         const title=draft.title;
+        const mode=draft.options?.locationMode;
         install();
         confirmTool(title);
+        // Return to Weather only after a validated direct request has been saved.
+        if(mode)window.SettingsHost.action('locationMode');
       }
     }catch(e){tell('No changes made. '+(e instanceof SyntaxError?'The response was incomplete.':e.message)+' Try simplifying your request.')}
   }else if(online&&!available.length&&['status','login','select'].includes(d.type))command('textModels');

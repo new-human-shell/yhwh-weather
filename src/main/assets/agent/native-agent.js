@@ -16,12 +16,16 @@
     title:'short',cityButton:'short',refreshButton:'short',hourTitle:'short',dayTitle:'short',
     background:'color',panel:'color',accent:'color',cloud:'color',frost:'color',ink:'color',muted:'color',edge:'color',
     font:['serif','sans-serif','monospace'],textScale:limit(85,125),radius:limit(0,30),temperatureSize:limit(36,84),
+    locationMode:['auto','manual'],
     units:['C','F','system'],clock:['12h','24h','system'],windUnits:['auto','mph','km/h','m/s'],
     hours:limit(1,24),days:limit(1,7),showNote:bool,showMetrics:bool,showHourly:bool,showDaily:bool,showCurrent:bool,
     order:'sections',dashboard:'metrics',alerts:'alerts',ui:'ui'
   };
   const guide=[
-    'Change the actual native forecast through options. For a native-only request use blocks:[] and never a tutorial. Widgets in blocks live in Weather tools, one tap from the forecast. Native alerts are local conditional banners on the forecast. No background notifications or location changes.',
+    'Change the native forecast through options. For a native-only request use blocks:[] and never a tutorial. Widgets in blocks live in Weather tools, one tap from the forecast. Native alerts are conditional banners on the forecast. There are no background notifications.',
+    'If the user wants local weather automatically, wants the phone to guess their position, or wants to avoid entering a city or ZIP unless the guess is wrong, set options.locationMode to "auto" with blocks:[]. Use "manual" for city or postal code entry instead. For a requested location button, use a button block with action:"locate" and args:{}.',
+    'On return to Forecast, automatic mode asks Android for approximate location with permission. The user can choose a city or ZIP if the estimate is wrong, denied or unavailable. Android chooses the source. Never promise precise GPS, Wi-Fi or cell selection, IP lookup, background tracking, permission approval or a successful fix.',
+    'Location stays outside these tools and ChatGPT. The native forecast uses the device geocoder for a label and sends rounded coordinates to Open-Meteo. Never ask for phone coordinates in chat or invent a location metric.',
     '"short" is a non-empty single-line string of up to 60 characters. Set only requested labels. Units apply as a default and can still be toggled. Hourly forecast supports 1-24 hours and daily supports 1-7 days.',
     'options.order is an ordered list of unique section names current,hourly,daily. Include all three; omitted sections follow in default order. To hide use the show booleans. options.dashboard orders up to 6 unique metrics from feels,wind,humidity,rain,nextRain,low,high. Colors #RRGGBB, sizes integers.',
     'options.alerts is an array of up to 6 {metric,op,value,text,color?}. metric is one of tempC,tempF,windKph,windMph,humidity,rain,nextRain,ageMinutes. op one of >=,>,<=,<. value integer -500..10000, text up to 100 characters. Choose meaningful thresholds. Only shows for matching cached data.',
@@ -78,6 +82,9 @@
     }else if(k==='alerts')for(const a of v){
       node(el,'strong',a.text);
       node(el,'div',a.metric+' '+a.op+' '+a.value);
+    }else if(k==='locationMode'){
+      node(el,'strong',v==='auto'?'Use approximate location':'Choose a city or ZIP');
+      if(v==='auto')node(el,'div','Forecast asks Android for permission. It uses the device geocoder for a place name and sends rounded coordinates to Open-Meteo. You can choose a city instead.');
     }else return false;
     return true;
   }
@@ -95,7 +102,11 @@
     const summary=[m.useF?'°F':'°C'];
     if(layer.showHourly!==false)summary.push((m.hourCount||8)+' hours');
     if(layer.showDaily!==false)summary.push((m.dayCount||7)+' days');
-    if(!m.ready)summary.push('Choose a city for live data');
+    if(layer.locationMode==='auto'){
+      summary.push('Automatic location requested. Open Forecast to use Android’s approximate location or choose a city.');
+    }else if(layer.locationMode==='manual'){
+      summary.push(m.ready?'Manual location':'Choose a city or ZIP in Forecast');
+    }else if(!m.ready)summary.push('Open Forecast to load weather');
     document.getElementById('effective').textContent=summary.join(' · ');
     return true;
   }
@@ -113,6 +124,7 @@
     read:()=>JSON.parse(host.read()),actions:{
       forecast:{label:'Return to forecast',run:()=>host.close()},
       refresh:{label:'Refresh local forecast',run:()=>host.action('refresh')},
+      locate:{label:'Ask Android for approximate location',run:()=>host.action('locate')},
       city:{label:'Open city chooser',run:()=>host.action('city')},
       units:{label:'Switch °C / °F',run:()=>host.action('units')}
     }});

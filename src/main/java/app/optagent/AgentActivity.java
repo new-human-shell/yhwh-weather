@@ -18,7 +18,7 @@ import android.window.OnBackInvokedDispatcher;
  * SettingsAdapter implements a small allowlist specific to the containing app. */
 public final class AgentActivity extends Activity {
     static final String APP_NAME = "YHWH Weather";
-    static final String APP_VERSION = "2.1.2";
+    static final String APP_VERSION = "2.2.0";
     static final String RETURN_SCHEME = "yhwh-weather-agent";
     private WebView web;
     private FolderStream folders;
@@ -81,7 +81,8 @@ public final class AgentActivity extends Activity {
             catch (Exception ignored){return false;}
         }
         @JavascriptInterface public void action(String name){
-            if(!"city".equals(name) && !"refresh".equals(name) && !"units".equals(name))return;
+            if(!"locationMode".equals(name) && !"city".equals(name) && !"refresh".equals(name) && !"units".equals(name)
+                    && !"locate".equals(name))return;
             runOnUiThread(()->{
                 setResult(RESULT_OK, new Intent().putExtra("action",name));
                 finish();

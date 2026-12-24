@@ -12,7 +12,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
 
-/** A reversible display layer. City, raw forecast and login data never enter a snippet. */
+/** Reversible forecast settings. City, coordinates, raw forecast and login data stay outside tools. */
 public final class WeatherProfile {
     private static final String KEY = "weather_profile_v1";
     private WeatherProfile() {}
@@ -94,6 +94,7 @@ public final class WeatherProfile {
                 case "hours" -> integer(v,1,24);
                 case "days" -> integer(v,1,7);
                 case "font" -> require(choice(v,"serif","sans-serif","monospace"));
+                case "locationMode" -> require(choice(v,"auto","manual"));
                 case "units" -> require(choice(v,"C","F","system"));
                 case "clock" -> require(choice(v,"12h","24h","system"));
                 case "windUnits" -> require(choice(v,"auto","km/h","mph","m/s"));

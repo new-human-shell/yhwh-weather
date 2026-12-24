@@ -20,7 +20,13 @@ Android lint. On NixOS, use the provided `shell.nix` for the SDK if needed.
 
 YHWH Weather uses the maintained Android package,
 `com.thedynamiclinker.yhwh.weather.agent`. Updates use the same signing record and install alongside the retired
-Weather app. Pick your city on first launch. The two apps keep separate data.
+Weather app. The two apps keep separate data.
+
+On a new install, allow approximate location to get a local forecast without typing. Weather asks Android while the forecast is open. It sends coordinates rounded to 0.01° to Open-Meteo. Android's geocoder can use those rounded coordinates to display a city name. Weather does not send your location to ChatGPT. It does not use a background tracker or IP lookup.
+
+If the city is wrong, tap **Change city** and choose a result. Weather keeps your choice until you tap **Use my location** or ask the agent to switch back. **Keep this city** stops automatic updates to the place. An existing manually chosen city stays selected on upgrade. If Android cannot get a fix, the last saved place or the city picker stays available.
+
+Ask for “Use my location automatically, unless I pick a city.” **Apply with ChatGPT** saves the change and returns to Forecast. **Preview first** shows the proposed change before you install it. The agent can set `options.locationMode` to `auto` or `manual`, or add a button with the `locate` action. These controls respect Android's permission settings and never expose coordinates to generated tools. Use **My snippets** to undo changes. **Version history** keeps up to ten previous tool sets, subject to storage space.
 
 Tap **Connect agent** even before choosing a city. Try **Rain watch** offline,
 or sign in and ask for a change like “Show Celsius, put the week first,

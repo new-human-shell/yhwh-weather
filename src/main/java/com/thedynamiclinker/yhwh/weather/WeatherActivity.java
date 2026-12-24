@@ -97,7 +97,13 @@ public final class WeatherActivity extends Activity {
         switch (String.valueOf(data.getStringExtra("action"))) {
             case "city" -> chooseCity();
             case "units" -> toggleUnits();
-            case "refresh" -> { if (place==null) chooseCity(); else refresh(); }
+            case "locate" -> locateOnResume=true;
+            case "locationMode" -> {
+                // An explicit re-apply wins over an earlier city correction even
+                // when the underlying mode string stayed the same.
+                if (profile.has("locationMode")) preferences.edit().remove("toolLocationMode").apply();
+            }
+            case "refresh" -> updateWeather();
         }
     }
 
@@ -177,6 +183,147 @@ public final class WeatherActivity extends Activity {
     private boolean loading;
     private String failure;
 
+    private static final int LOCATION_PERMISSION = 105;
+    private Nearby nearby;
+    private boolean requesting, locating, locateOnResume, choosing;
+    private String locationNote;
+    private long lastAttempt;
+    private int lookup;
+
+    // A prior install with a hand-picked city should stay put until asked.
+    private void initializeLocation() {
+        nearby = new Nearby(this);
+        if (!preferences.contains("locationDefault")) {
+            SharedPreferences.Editor edit = preferences.edit().putString("locationDefault", place==null?"auto":"manual");
+            if (place!=null) edit.putString("manualPlace",preferences.getString("place",null));
+            edit.apply();
+        }
+    }
+
+    private boolean automatic() {
+        String fallback=preferences.getString("locationDefault","auto");
+        return "auto".equals(preferences.getString("locationOverride",profile.optString("locationMode",fallback)));
+    }
+
+    // Match the current set of tools on return from an edit, import or undo.
+    private void reconcileMode() {
+        String mode=profile.optString("locationMode","");
+        if (mode.equals(preferences.getString("toolLocationMode",""))) return;
+        preferences.edit().putString("toolLocationMode",mode).remove("locationOverride").apply();
+        cancelLookup();
+        lastAttempt=0;
+        locationNote=null;
+        if (!automatic()) {
+            String old=preferences.getString("manualPlace",null);
+            if (old!=null) try {
+                Weather.Place original=new Weather.Place(new JSONObject(old));
+                if (!original.equals(place)) select(original);
+            } catch (JSONException ignored) { /* Keep the last usable forecast. */ }
+        }
+    }
+
+    private void setMode(String mode) {
+        SharedPreferences.Editor edit=preferences.edit();
+        if (profile.has("locationMode")) edit.putString("locationOverride",mode);
+        else edit.putString("locationDefault",mode).remove("locationOverride");
+        edit.apply();
+    }
+
+    private void pin(Weather.Place city) {
+        cancelLookup();
+        setMode("manual");
+        locationNote=null;
+        try { preferences.edit().putString("manualPlace",city.json().toString()).apply(); }
+        catch (JSONException ignored) { preferences.edit().remove("manualPlace").apply(); }
+        if (!city.equals(place)) select(city);
+        else render();
+    }
+
+    private void cancelLookup() {
+        lookup++;
+        locating=false;
+        nearby.cancel();
+    }
+
+    private boolean locationAllowed() {
+        return checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+            == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void locate(boolean explicit) {
+        if (requesting || choosing || isFinishing() || isDestroyed()) return;
+        if (explicit) setMode("auto");
+        if (!automatic()) return;
+        if (!locationAllowed()) {
+            if (preferences.getBoolean("locationAsked",false)) {
+                if (!explicit) { locationUnavailable("Location permission is off."); return; }
+                if (!shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                    locationUnavailable("Allow approximate location in Settings to use your position.");
+                    try {
+                        startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:"+getPackageName())));
+                    } catch (ActivityNotFoundException ignored) {}
+                    return;
+                }
+            }
+            requesting=true;
+            preferences.edit().putBoolean("locationAsked",true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION},LOCATION_PERMISSION);
+            return;
+        }
+        if (locating) return;
+        lastAttempt=android.os.SystemClock.elapsedRealtime();
+        locating=true;
+        locationNote=null;
+        render();
+        int ticket=++lookup;
+        nearby.start(result -> {
+            if (ticket!=lookup || !automatic() || isDestroyed() || isFinishing()) return;
+            locating=false;
+            if (result==null || !locationAllowed()) { locationUnavailable("Couldn’t find your location."); return; }
+            locationNote="Using approximate location";
+            if (place!=null && place.latitude()==result.latitude() && place.longitude()==result.longitude()) {
+                place=result;
+                try { preferences.edit().putString("place",result.json().toString()).apply(); }
+                catch (JSONException ignored) {}
+                render();
+                if (explicit || forecast==null || System.currentTimeMillis()-updatedAt>=FRESHNESS) refresh();
+            } else select(result);
+        });
+    }
+
+    private void locationUnavailable(String why) {
+        lastAttempt=0;
+        locationNote=why+(place==null?" Choose a city or try again.":" Showing the saved place.");
+        render();
+    }
+
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(code,permissions,results);
+        if (code!=LOCATION_PERMISSION) return;
+        requesting=false;
+        if (!automatic()) return;
+        if (!locationAllowed()) locationUnavailable("Location permission is off.");
+        else locate(false);
+    }
+
+    private void locationControls() {
+        if (locating) page.addView(text("Locating…",14,MUTED),margin(6));
+        else if (locationNote!=null) page.addView(text(locationNote,14,MUTED),margin(6));
+        if (!locating && (!automatic() || place==null || !"Using approximate location".equals(locationNote))) {
+            page.addView(button("Use my location",false,()->locate(true)),margin(8));
+            page.addView(text("Uses approximate location while open. Open-Meteo receives rounded coordinates for your forecast.",13,MUTED),margin(4));
+        } else if (automatic() && place!=null) {
+            page.addView(button("Keep this city",false,()->pin(place)),margin(6));
+        }
+    }
+
+    private void updateWeather() {
+        if (automatic()) locate(true);
+        else if (place!=null) refresh();
+        else chooseCity();
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         preferences = getSharedPreferences("city", MODE_PRIVATE);
@@ -190,6 +337,7 @@ public final class WeatherActivity extends Activity {
             // A damaged cache can be replaced by a successful forecast request.
         }
 
+        initializeLocation();
         root = new ScrollView(this);
         root.setFillViewport(true);
         root.setFitsSystemWindows(true);
@@ -212,11 +360,25 @@ public final class WeatherActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        configure();
+        reconcileMode();
         render();
-        if (place != null && System.currentTimeMillis() - updatedAt >= FRESHNESS) refresh();
+        if (locateOnResume) {
+            locateOnResume=false;
+            locate(true);
+        } else if (automatic()) {
+            if (!requesting && !choosing && !locating && (lastAttempt==0 || !locationAllowed()
+                    || android.os.SystemClock.elapsedRealtime()-lastAttempt>=120000)) locate(false);
+        } else if (place!=null && System.currentTimeMillis()-updatedAt>=FRESHNESS) refresh();
+    }
+
+    @Override protected void onStop() {
+        if (locating) { cancelLookup(); lastAttempt=0; }
+        super.onStop();
     }
 
     @Override protected void onDestroy() {
+        cancelLookup();
         requests.shutdownNow();
         super.onDestroy();
     }
@@ -239,7 +401,8 @@ public final class WeatherActivity extends Activity {
             empty.setMinimumHeight(dp(200));
             empty.setGravity(Gravity.BOTTOM | Gravity.START);
             empty.addView(button(profile.optString("cityButton","Choose a city"), true, this::chooseCity), new LinearLayout.LayoutParams(WRAP, WRAP));
-            empty.addView(text(getString(R.string.yhwh_choose_city), 14, INK), margin(8));
+            if(!automatic()) empty.addView(text(getString(R.string.yhwh_choose_city), 14, INK), margin(8));
+            locationControls();
             page.addView(empty, margin(20));
             return;
         }
@@ -251,13 +414,14 @@ public final class WeatherActivity extends Activity {
         location.addView(city, new LinearLayout.LayoutParams(0, WRAP, 1));
         location.addView(button(profile.optString("cityButton","Change city"), false, this::chooseCity));
         page.addView(location, margin(16));
+        locationControls();
 
         if (forecast != null) alerts();
         if (loading) page.addView(text("Updating forecast…", 14, MUTED), margin(10));
         if (failure != null) {
             LinearLayout failed = card();
             failed.addView(text(failure, 14, INK));
-            failed.addView(button("Try again", true, this::refresh), margin(10));
+            failed.addView(button("Try again", true, this::updateWeather), margin(10));
             page.addView(failed, margin(12));
         }
         if (forecast == null) return;
@@ -275,7 +439,7 @@ public final class WeatherActivity extends Activity {
         footer.addView(source);
         View gap = new View(this);
         footer.addView(gap, new LinearLayout.LayoutParams(0, 1, 1));
-        footer.addView(button(profile.optString("refreshButton","Refresh"), false, this::refresh));
+        footer.addView(button(profile.optString("refreshButton","Refresh"), false, this::updateWeather));
         page.addView(footer, margin(12));
     }
 
@@ -425,6 +589,8 @@ public final class WeatherActivity extends Activity {
     }
 
     private void chooseCity() {
+        choosing=true;
+        cancelLookup();
         LinearLayout content = column();
         content.setPadding(dp(20), dp(8), dp(20), dp(10));
         EditText input = new EditText(this);
@@ -464,7 +630,7 @@ public final class WeatherActivity extends Activity {
                         for (Weather.Place result : found) {
                             String detail = result.detail();
                             Button option = button(detail.trim().isEmpty() ? result.city() : result.city() + "\n" + detail,
-                                false, () -> { dialog.dismiss(); select(result); });
+                                false, () -> { dialog.dismiss(); pin(result); });
                             option.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                             results.addView(option, margin(5));
                         }
@@ -483,6 +649,7 @@ public final class WeatherActivity extends Activity {
         });
         if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
             | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.setOnDismissListener(d -> { choosing=false; render(); });
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> search.run());
         input.requestFocus();
