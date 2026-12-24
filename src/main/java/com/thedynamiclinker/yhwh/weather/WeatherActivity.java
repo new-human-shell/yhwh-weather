@@ -102,6 +102,7 @@ public final class WeatherActivity extends Activity {
                 // An explicit re-apply wins over an earlier city correction even
                 // when the underlying mode string stayed the same.
                 if (profile.has("locationMode")) preferences.edit().remove("toolLocationMode").apply();
+                locateOnResume="auto".equals(profile.optString("locationMode"));
             }
             case "refresh" -> updateWeather();
         }
@@ -250,6 +251,23 @@ public final class WeatherActivity extends Activity {
             == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean serviceOff() {
+        android.location.LocationManager manager=getSystemService(android.location.LocationManager.class);
+        if (manager==null || Build.VERSION.SDK_INT<28) return false;
+        try { return !manager.isLocationEnabled(); }
+        catch (RuntimeException unavailable) { return false; }
+    }
+
+    private void openLocationSettings(boolean app) {
+        lastAttempt=0;
+        Intent intent=app ? new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:"+getPackageName())) : new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+        try { startActivity(intent); }
+        catch (ActivityNotFoundException | SecurityException ignored) {
+            locationUnavailable(app?"Open Settings and allow location for Weather.":"Turn on Location in Android Settings.");
+        }
+    }
+
     private void locate(boolean explicit) {
         if (requesting || choosing || isFinishing() || isDestroyed()) return;
         if (explicit) setMode("auto");
@@ -259,16 +277,18 @@ public final class WeatherActivity extends Activity {
                 if (!explicit) { locationUnavailable("Location permission is off."); return; }
                 if (!shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
                     locationUnavailable("Allow approximate location in Settings to use your position.");
-                    try {
-                        startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:"+getPackageName())));
-                    } catch (ActivityNotFoundException ignored) {}
+                    openLocationSettings(true);
                     return;
                 }
             }
             requesting=true;
             preferences.edit().putBoolean("locationAsked",true).apply();
             requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION},LOCATION_PERMISSION);
+            return;
+        }
+        if (serviceOff()) {
+            locationUnavailable("Location is turned off on this phone.");
+            if (explicit) openLocationSettings(false);
             return;
         }
         if (locating) return;
@@ -311,7 +331,13 @@ public final class WeatherActivity extends Activity {
         if (locating) page.addView(text("Locating…",14,MUTED),margin(6));
         else if (locationNote!=null) page.addView(text(locationNote,14,MUTED),margin(6));
         if (!locating && (!automatic() || place==null || !"Using approximate location".equals(locationNote))) {
-            page.addView(button("Use my location",false,()->locate(true)),margin(8));
+            String label="Use my location";
+            if (automatic() && !locationAllowed()) {
+                label=preferences.getBoolean("locationAsked",false) && !requesting &&
+                    !shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                    ? "Open location permission settings" : "Allow approximate location";
+            } else if (automatic() && serviceOff()) label="Turn on location";
+            page.addView(button(label,false,()->locate(true)),margin(8));
             page.addView(text("Uses approximate location while open. Open-Meteo receives rounded coordinates for your forecast.",13,MUTED),margin(4));
         } else if (automatic() && place!=null) {
             page.addView(button("Keep this city",false,()->pin(place)),margin(6));
@@ -367,7 +393,7 @@ public final class WeatherActivity extends Activity {
             locateOnResume=false;
             locate(true);
         } else if (automatic()) {
-            if (!requesting && !choosing && !locating && (lastAttempt==0 || !locationAllowed()
+            if (!requesting && !choosing && !locating && (lastAttempt==0 || !locationAllowed() || serviceOff()
                     || android.os.SystemClock.elapsedRealtime()-lastAttempt>=120000)) locate(false);
         } else if (place!=null && System.currentTimeMillis()-updatedAt>=FRESHNESS) refresh();
     }
