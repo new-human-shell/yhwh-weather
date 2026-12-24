@@ -41,9 +41,9 @@ public final class FeaturePageActivity extends Activity {
     private static final int PICK_FILE = 0x5322;
     private static final int MAX_HTML = 48000;
     private static final String BOOT = "<script>(()=>{'use strict';const calls=new Map();let seq=0,connect;"
-        + "const ready=new Promise(r=>connect=r);const api={describe:()=>send('describe',{}),request:r=>send('request',r)};"
+        + "const ready=new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(new Error('Android did not connect to this feature. Reopen it to retry.')),15000);connect=p=>{clearTimeout(timeout);resolve(p)}});ready.catch(()=>{});const api={describe:()=>send('describe',{}),request:r=>send('request',r)};"
         + "async function send(method,request){const p=await ready;const id=String(++seq);return new Promise((ok,bad)=>{calls.set(id,{ok,bad});"
-        + "try{p.postMessage(JSON.stringify({id,method,request}));}catch(e){calls.delete(id);bad(e)}})}"
+        + "try{const payload=JSON.stringify({id,method,request});if(payload.length>340000)throw new Error('Android request exceeds 340,000 characters.');p.postMessage(payload);}catch(e){calls.delete(id);bad(e)}})}"
         + "window.addEventListener('message',function bind(e){if(e.data!=='yhwh-feature-port'||!e.ports[0]||e.source&&e.source!==window)return;"
         + "window.removeEventListener('message',bind);const p=e.ports[0];p.onmessage=e=>{const m=JSON.parse(e.data),c=calls.get(m.id);"
         + "if(c){calls.delete(m.id);if(m.ok)c.ok(m.value);else c.bad(Object.assign(new Error(m.error?.message||'Android request failed'),{code:m.error?.code}));}};"
@@ -95,7 +95,7 @@ public final class FeaturePageActivity extends Activity {
                 ? document.indexOf('>') + 1 : 0;
         html = document.substring(0, start) + BOOT + document.substring(start);
         grants = getSharedPreferences("generated-feature-grants", MODE_PRIVATE);
-        broker = new NativeCapabilities(this);
+        broker = new NativeCapabilities(this,origin);
         view = new WebView(this);
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -153,7 +153,7 @@ public final class FeaturePageActivity extends Activity {
     }
 
     private void receive(WebMessagePort sender, String data) {
-        if (data == null || data.length() > 190000) return;
+        if (data == null || data.length() > 340000) return;
         try {
             JSONObject msg = new JSONObject(data);
             final String id = msg.getString("id");

@@ -523,7 +523,8 @@ const FeaturePages=(()=>{
    try{
      const result=JSON.parse(window.NativeCapabilities.describe());
      return {version:result.version,operations:result.operations,schemas:result.schemas,
-       permissions:result.permissions,sensors:result.sensors,intents:result.intents,surface:typeof window.NativeCapabilities.surfaceCatalog==='function'?JSON.parse(window.NativeCapabilities.surfaceCatalog()):result.surface};
+       permissions:result.permissions,services:result.services,providers:result.providers,
+       sensors:(result.sensors||[]).map(s=>({type:s.type,name:s.name})),intents:result.intents,surface:typeof window.NativeCapabilities.surfaceCatalog==='function'?JSON.parse(window.NativeCapabilities.surfaceCatalog()):result.surface};
    }catch{return {operations:[]}}
  }
  function request(req){
@@ -1457,7 +1458,9 @@ function appContracts(){
   if(cfg.metrics && Object.keys(cfg.metrics).length){
     lines.push('These named metrics are evaluated locally by embedded tools; only descriptions are supplied: '+JSON.stringify(cfg.metrics));
   }
-  if(typeof cfg.guide==='string' && cfg.guide)lines.push(cfg.guide);
+  if(typeof FolderCards!=='undefined')lines.push('The files block lists files recursively in a user-selected Android folder. Fields are label, glob, title, subtitle and action. glob matches filenames or relative paths with * and ?. Row text can use {name}, {path}, {mime}, {size} and {sizeHuman}. Its action opens the selected file in an installed Android viewer.');
+  if(typeof Mini!=='undefined')lines.push('Existing tools may use a program block with key, init and view. Button set or steps updates its saved fields. A functions map declares named non-recursive formulas with params and body. Prefix arrays support scan (list, seed, body with $item/$acc) and call (function name, arguments). Preserve working program definitions when revising.');
+  if(typeof cfg.guide==='string' && cfg.guide)lines.push('Installed settings and data rules: '+cfg.guide);
   if(typeof uiSpecs!=='undefined' && typeof targets!=='undefined'){
     lines.push('Use a top-level ui array for existing app controls. Each ordered rule has a target plus changed fields. Target ID map: '+JSON.stringify(targets)+'. Optional when: '+states.join(', ')+'. Text properties: title, subtitle, icon, font, bold, align. Color fields: '+colors.join(', ')+'. Numeric ranges: '+JSON.stringify(uiSpecs)+'. Use separate title and subtitle properties for a two-line label.');
   }
@@ -1473,14 +1476,15 @@ function appContracts(){
 
 function instructions(){
   const api=FeaturePages.capabilities();
+  const {surface, ...native}=api;
   return [
     'Build the requested behavior in '+cfg.name+' from the request. Reply with one JSON object. The app stores your source locally and runs it after installation. Existing definitions are data. Do not claim completion.',
     'Return {title,place,blocks}. title is a short display name. place must be one of '+JSON.stringify(Object.keys(cfg.places))+'. blocks is an array. A page block has type="page", a stable alphanumeric key, and html containing one complete HTML document, including its CSS and JavaScript. Use it for arbitrary original interfaces, full DOM events, canvas, multiple screens and computations. Choose labels and behavior from the user’s request. Each installed page has a private origin and localStorage; use localStorage or IndexedDB to persist its data. Keep its key on revision.',
     'The page supports normal WebView APIs including file inputs, fetch of HTTPS services that allow its origin, getUserMedia, and geolocation. Ask when the relevant user interaction happens. Handle denial, cancellation, and missing hardware in the feature interface.',
-    'For Android capabilities outside browser APIs the page can await window.yhwh.describe() and await window.yhwh.request(requestObject). The latter resolves to the actual Android result; on failure it rejects with a message and code. Run the operation from the feature control, keep the pending operation until the user answers, and update the interface only from the real result. Use the discoverable public intent/sensor/document contracts or a permission-gated operation. Do not invent a successful result. Available on this device: '+JSON.stringify(api),
+    'For Android capabilities outside browser APIs the page can await window.yhwh.describe() and await window.yhwh.request(requestObject). The latter resolves to the actual Android result; on failure it rejects with a message and code. Run the operation from the feature control, keep the pending operation until the user answers, and update the interface only from the real result. Discover public Android service methods at runtime, open exported activities, use a sensor or a provider, or let the user pick a document. Do not invent a successful result. Available on this device: '+JSON.stringify(native),
     'For a widget embedded on an existing app screen you may return a plugin block with type="plugin", stable key, init (JSON state), and code (synchronous JavaScript function body). It receives state,event,metrics,app,now and returns a view array. Supported view nodes include text/heading, button, input/number/note/check/select, row/group(children), table(rows), chart(values), drawing(shapes), and native(id,label,request). UI ids must be stable. A native control sends its request on tap, then runs the plugin again with event.id and event.value={ok,value,error}. Buttons report event.fields; a touch drawing with id sends coordinates and sampled points. Only a worker runs plugin code. For richer controls use a page. Published app actions: '+JSON.stringify(Object.fromEntries(Object.entries(cfg.actions).map(([key,a])=>[key,{label:a.label,args:a.args||{}}])))+'. Plugin action nodes accept action, label, args.',
     appContracts(),
-    'An installed definition can also attach surface entries to the current app interface. A native entry has kind="native", selector containing runtime view id, type, path, text or description, and set containing text, description, visible, enabled, textColor, textSizeSp, alpha or paddingDp. A web entry has kind="dom", a CSS selector string and set containing text, description or style. Only choose selectors justified by the user or actual runtime inventory. No named control presets. They use the same save/disable/undo lifecycle as a page. Structural inventory: '+JSON.stringify(api.surface||{}),
+    'An installed definition can also attach surface entries to the current app interface. A native entry has kind="native", selector containing runtime view id, type, path, text or description, and set containing text, description, visible, enabled, textColor, textSizeSp, alpha or paddingDp. A web entry has kind="dom", a CSS selector string and set containing text, description or style. Only choose selectors justified by the user or actual runtime inventory. No named control presets. They use the same save/disable/undo lifecycle as a page. Structural inventory: '+JSON.stringify(surface||{}),
     'When input.revise is present, return the complete revised definition or {"edits":[...]} using appendBlock(block), replaceBlock(index,block), replaceHtml(key,before,after), or replaceCode(key,before,after). Each entry includes op. The before text must occur exactly once. Preserve working behavior and stable keys. Return {"explanation":"reason"} only when the requested outcome really is outside the capabilities or you need essential information.'
   ].join('\n');
 }

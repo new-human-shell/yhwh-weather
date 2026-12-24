@@ -65,6 +65,33 @@ public final class NativeCapabilities implements AutoCloseable {
     private static final String[] INTENTS = {Intent.ACTION_VIEW,Intent.ACTION_SEND,Intent.ACTION_SENDTO,
             Intent.ACTION_DIAL,Intent.ACTION_INSERT,Intent.ACTION_WEB_SEARCH};
     private final Activity owner;
+    private final ServiceCalls systemServices;
+    private String featureOrigin;
+    public NativeCapabilities(Activity owner,String featureOrigin){
+        this(owner);
+        this.featureOrigin=featureOrigin;
+    }
+    // Consent belongs to this installed feature's private origin. Android still checks
+    // actual runtime permissions on every use and can revoke them independently.
+    private String readKey(Call c){
+        if(featureOrigin==null)return null;
+        String scope;
+        switch(c.op){
+            case "query":scope=Uri.parse(c.request.optString("uri")).getAuthority();break;
+            case "sensor":scope=String.valueOf(c.request.optInt("type"));break;
+            case "location":scope="location";break;
+            default:return null;
+        }
+        return featureOrigin+"|"+c.op+"|"+scope;
+    }
+    private boolean approvedRead(Call c){
+        String key=readKey(c);
+        return key!=null&&owner.getSharedPreferences("feature-read-consent",Context.MODE_PRIVATE).getBoolean(key,false);
+    }
+    private void rememberRead(Call c){
+        String key=readKey(c);
+        if(key!=null)owner.getSharedPreferences("feature-read-consent",Context.MODE_PRIVATE).edit().putBoolean(key,true).apply();
+    }
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService files = Executors.newSingleThreadExecutor();
     private final SensorManager sensors;
@@ -90,6 +117,7 @@ public final class NativeCapabilities implements AutoCloseable {
 
     public NativeCapabilities(Activity owner) {
         this.owner=owner;
+        systemServices=new ServiceCalls(owner);
         sensors=(SensorManager)owner.getSystemService(Context.SENSOR_SERVICE);
         locations=(LocationManager)owner.getSystemService(Context.LOCATION_SERVICE);
         PackageManager pm=owner.getPackageManager();
@@ -149,18 +177,23 @@ public final class NativeCapabilities implements AutoCloseable {
             hardware.put(obj("type",s.getType(),"name",s.getName(),"stringType",s.getStringType()));
         }
         JSONArray ops=new JSONArray();
-        for(String name:new String[]{"permission","sensor","location","intent","resolveIntent","query","inspectSurface","readDocument","writeDocument"})ops.put(name);
+        for(String name:new String[]{"permission","sensor","location","intent","resolveIntent","query","insertRow","updateRow","readDocument","writeDocument"})ops.put(name);
+        ops.put("serviceCatalog");ops.put("service");
         if(web!=null)ops.put("page");
-        JSONObject args=obj("permission","permission or permissions[]",
+        JSONObject args=obj("serviceCatalog","service: one of services; returns its public method signatures on this device",
+                "service","service, method, types?: exact parameter type names, args?: JSON values; discover signatures with serviceCatalog. Optional permissions go through Android; native errors name the exception.",
+                "permission","permission or permissions[]",
                 "sensor","type: Android sensor number; samples?:1-32; result samples contain values[], timestampNanos and accuracy",
                 "location","foreground coordinate; requires approximate location; result latitude, longitude, accuracy, time",
                 "intent","action: standard public action or an installed application's public package-namespaced action; uri?, mime?, extras?:object of strings/numbers/booleans; returned opened is not confirmation of edits by the external app.",
                 "resolveIntent","Same action/uri/mime/extras as intent; discover eligible installed handlers",
                 "query","visible exported content:// provider URI, projection:1-16 column names, where?:[{column,op:eq|ne|gt|ge|lt|le|contains,value}], orderBy?:{column,descending}, limit?:1-100; returns columns/rows/truncated",
+                "insertRow","uri, values: typed field object; returns inserted uri after user review",
+                "updateRow","single-record uri, values: typed field object; returns changed count after user review",
                 "readDocument","mime?, encoding?:utf8|base64; selected document returns name, mime, text or base64, bytes",
                 "writeDocument","name, mime?, text or base64; Android asks where to save",
                 "page","featureId, title, html; opens the private feature page");
-        return obj("version",1,"operations",ops,"schemas",args,"permissions",list(declared),"intents",list(Arrays.asList(INTENTS)),
+        return obj("version",1,"operations",ops,"services",ServiceCalls.names(),"schemas",args,"permissions",list(declared),"intents",list(Arrays.asList(INTENTS)),
                 "providers",new JSONArray(Arrays.asList(
                         obj("authority",ContactsContract.AUTHORITY,"paths","contacts, raw_contacts, groups, data/phones, data/emails","permission",Manifest.permission.READ_CONTACTS),
                         obj("authority",CalendarContract.AUTHORITY,"paths","calendars, events, attendees, reminders, instances/when/<startMs>/<endMs>","permission",Manifest.permission.READ_CALENDAR))),
@@ -197,7 +230,7 @@ public final class NativeCapabilities implements AutoCloseable {
                 String reason=validate(call);
                 boolean missing=false;
                 for(String name:call.permissions)if(owner.checkSelfPermission(name)!=PackageManager.PERMISSION_GRANTED)missing=true;
-                if(missing || one(call.op,"permission","page","readDocument","writeDocument","intent")){
+                if(!systemServices.writes(request) && ((missing&&!writingRow(call.op)) || approvedRead(call) || one(call.op,"permission","page","readDocument","writeDocument","intent","serviceCatalog","service"))){
                     requestPermissions(call);return;
                 }
                 String permissions=call.permissions.isEmpty()?"":"\n\nPermissions: "+android.text.TextUtils.join(", ",call.permissions);
@@ -220,16 +253,17 @@ public final class NativeCapabilities implements AutoCloseable {
         }
         if(call.op.equals("permission")&&r.has("permission"))call.permissions.add(required(r,"permission",160));
         if(call.op.equals("location"))call.permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
-        if(call.op.equals("query")){
+        if(call.op.equals("query")||writingRow(call.op)){
             Uri uri=queryUri(r);
-            String permission=providerPermission(uri);
-            if(permission!=null&&owner.checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=PackageManager.PERMISSION_GRANTED)
+            boolean write=writingRow(call.op);
+            String permission=providerPermission(uri,write);
+            if(permission!=null&&owner.checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),write?Intent.FLAG_GRANT_WRITE_URI_PERMISSION:Intent.FLAG_GRANT_READ_URI_PERMISSION)!=PackageManager.PERMISSION_GRANTED)
                 call.permissions.add(permission);
         }
         if(call.op.equals("sensor")){
             int type=r.getInt("type");
             if(Build.VERSION.SDK_INT>=29&&(type==Sensor.TYPE_STEP_COUNTER||type==Sensor.TYPE_STEP_DETECTOR))call.permissions.add(ACTIVITY);
-            if(type==Sensor.TYPE_HEART_RATE)call.permissions.add(BODY);
+            if(type==Sensor.TYPE_HEART_RATE)call.permissions.add(Build.VERSION.SDK_INT>=36 && owner.getApplicationInfo().targetSdkVersion>=36 ? "android.permission.health.READ_HEART_RATE" : BODY);
         }
         if(call.permissions.contains(Manifest.permission.ACCESS_FINE_LOCATION))call.permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         for(String name:call.permissions)need(declared.contains(name),"Permission is unavailable in this installed app: "+name);
@@ -238,6 +272,8 @@ public final class NativeCapabilities implements AutoCloseable {
     private String validate(Call c) throws Exception {
         JSONObject r=c.request;
         switch(c.op){
+            case "serviceCatalog":required(r,"service",50);return "List the service methods available on this device.";
+            case "service":return systemServices.review(r);
             case "permission":
                 need(!c.permissions.isEmpty(),"Supply the desired permission.");return "Request the listed Android permissions.";
             case "sensor":{
@@ -245,6 +281,7 @@ public final class NativeCapabilities implements AutoCloseable {
                 return "Read "+count+" foreground sample(s) from "+s.getName()+".";
             }
             case "location":return "Read your current location while the feature is open.";
+            case "insertRow":case "updateRow":return rowReview(c);
             case "inspectSurface":return "Inspect visible app structure without private field values.";
             case "query":
                 querySpec(r);return "Read the specified fields from "+queryUri(r).getAuthority()+".";
@@ -291,14 +328,18 @@ public final class NativeCapabilities implements AutoCloseable {
     private void execute(Call c){
         if(current!=c)return;
         c.phase="execute";
+        rememberRead(c);
         try{
             JSONObject r=c.request;
             switch(c.op){
+                case "serviceCatalog":finish(c,success(systemServices.catalog(r.getString("service"))));break;
+                case "service":finish(c,systemServices.call(r));break;
                 case "permission":finish(c,success(obj("granted",list(c.permissions))));break;
                 case "sensor":sample(c);break;
                 case "location":locate(c);break;
                 case "inspectSurface":org.yhwh.surface.FeatureSurfaceProvider.describe(owner,false,s->finish(c,success(s)));break;
                 case "query":query(c);break;
+                case "insertRow":case "updateRow":writeRow(c);break;
                 case "resolveIntent":{
                     Intent intent=externalIntent(r);JSONArray matches=new JSONArray();
                     for(ResolveInfo hit:handlers(intent)){
@@ -507,17 +548,20 @@ public final class NativeCapabilities implements AutoCloseable {
 
     // A different app may publish a provider after this APK is built. Resolve its
     // contract on this device; Android's ContentResolver enforces the final access.
-    private String providerPermission(Uri uri){
+    private String providerPermission(Uri uri,boolean write){
         String authority=uri.getAuthority();
         ProviderInfo info=owner.getPackageManager().resolveContentProvider(authority,0);
         need(info!=null&&info.exported&&info.enabled&&!owner.getPackageName().equals(info.packageName),
                 "No visible exported provider for this resource.");
-        String required=info.readPermission;
+        String required=write?info.writePermission:info.readPermission;
         if(info.pathPermissions!=null)for(PathPermission path:info.pathPermissions)
-            if(path.match(uri.getPath())&&path.getReadPermission()!=null)required=path.getReadPermission();
+            if(path.match(uri.getPath())){
+                String atPath=write?path.getWritePermission():path.getReadPermission();
+                if(atPath!=null)required=atPath;
+            }
         // These public system data stores also enforce permissions inside their providers.
-        if(required==null&&ContactsContract.AUTHORITY.equals(authority))required=Manifest.permission.READ_CONTACTS;
-        if(required==null&&CalendarContract.AUTHORITY.equals(authority))required=Manifest.permission.READ_CALENDAR;
+        if(required==null&&ContactsContract.AUTHORITY.equals(authority))required=write?Manifest.permission.WRITE_CONTACTS:Manifest.permission.READ_CONTACTS;
+        if(required==null&&CalendarContract.AUTHORITY.equals(authority))required=write?Manifest.permission.WRITE_CALENDAR:Manifest.permission.READ_CALENDAR;
         if(required!=null){
             if(declared.contains(required))return required;
             need(owner.checkSelfPermission(required)==PackageManager.PERMISSION_GRANTED,"The installed provider requires "+required);
@@ -556,6 +600,61 @@ public final class NativeCapabilities implements AutoCloseable {
         if(r.has("orderBy")){JSONObject o=r.getJSONObject("orderBy");q.sort=column(o.getString("column"))+(o.optBoolean("descending")?" DESC":" ASC");}
         return q;
     }
+    private static android.content.ContentValues rowValues(JSONObject request) throws JSONException {
+        JSONObject fields=request.getJSONObject("values");
+        need(fields.length()>0&&fields.length()<=24,"Choose 1 to 24 fields to save.");
+        android.content.ContentValues values=new android.content.ContentValues();
+        for(Iterator<String> keys=fields.keys();keys.hasNext();){
+            String key=column(keys.next());
+            need(!"_id".equals(key),"Android assigns row IDs.");
+            Object v=fields.get(key);
+            if(v==JSONObject.NULL)values.putNull(key);
+            else if(v instanceof String){need(((String)v).length()<=16000,"Field is too long.");values.put(key,(String)v);}
+            else if(v instanceof Boolean)values.put(key,(Boolean)v);
+            else if(v instanceof Integer)values.put(key,(Integer)v);
+            else if(v instanceof Long)values.put(key,(Long)v);
+            else if(v instanceof Double)values.put(key,(Double)v);
+            else throw new IllegalArgumentException("Use a string, number, boolean or null for each field.");
+        }
+        return values;
+    }
+    private static boolean writingRow(String op){return op.equals("insertRow")||op.equals("updateRow");}
+    private String rowReview(Call c)throws JSONException{
+        Uri uri=queryUri(c.request);
+        if(c.op.equals("updateRow")){
+            String last=uri.getLastPathSegment();
+            boolean numbered=last!=null&&last.matches("[0-9]+");
+            String type=numbered?null:owner.getContentResolver().getType(uri);
+            need(numbered||(type!=null&&type.startsWith("vnd.android.cursor.item/")),
+                    "Choose the URI of one record to change.");
+        }
+        android.content.ContentValues values=rowValues(c.request);
+        StringBuilder review=new StringBuilder(c.op.equals("insertRow")?"Add a record to ":"Change the record at ").append(uri).append("?");
+        for(String key:values.keySet()){
+            String v=String.valueOf(values.get(key));
+            review.append("\n").append(key).append(" = ").append(v.length()>140?v.substring(0,140)+"…":v);
+        }
+        return review.toString();
+    }
+    private void writeRow(Call c)throws JSONException{
+        Uri uri=queryUri(c.request);
+        android.content.ContentValues values=rowValues(c.request);
+        files.execute(()->{
+            JSONObject result;
+            try{
+                if(c.op.equals("insertRow")){
+                    Uri created=owner.getContentResolver().insert(uri,values);
+                    need(created!=null,"The provider did not confirm a new record.");
+                    result=success(obj("uri",created.toString()));
+                }else{
+                    int changed=owner.getContentResolver().update(uri,values,null,null);
+                    result=success(obj("changed",changed));
+                }
+            }catch(Exception e){result=error("provider",message(e));}
+            final JSONObject done=result;main.post(()->finish(c,done));
+        });
+    }
+
     private void query(Call c) throws JSONException{
         QuerySpec q=querySpec(c.request);
         CancellationSignal signal=new CancellationSignal();c.cleanup=signal::cancel;
@@ -657,6 +756,7 @@ public final class NativeCapabilities implements AutoCloseable {
     }
 
     @Override public void close(){
+        systemServices.close();
         closed=true;
         if(current!=null)finish(current,error("closed","Feature closed."));
         if(web!=null)web.removeJavascriptInterface("NativeCapabilities");
