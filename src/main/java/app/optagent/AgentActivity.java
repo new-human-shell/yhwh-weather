@@ -18,7 +18,7 @@ import android.window.OnBackInvokedDispatcher;
  * SettingsAdapter implements a small allowlist specific to the containing app. */
 public final class AgentActivity extends Activity {
     static final String APP_NAME = "YHWH Weather";
-    static final String APP_VERSION = "2.0.1";
+    static final String APP_VERSION = "2.1.0";
     static final String RETURN_SCHEME = "yhwh-weather-agent";
     private WebView web;
     private ChatAssistant assistant;

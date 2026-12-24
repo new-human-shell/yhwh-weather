@@ -152,6 +152,37 @@ final class ChatAssistant {
         if(p==null)throw new Notice("Connect a ChatGPT account first.");
         return p;
     }
+    // A web URL can't identify which account will display Usage. Keep the
+    // selected identity on this device and never fall back to a browser.
+    private void showUsage(int ticket)throws Exception{
+        JSONObject p=profiles().optJSONObject(db.optInt("selected",-1));
+        boolean signedIn=p!=null&&p.has("sub")&&p.has("id_token");
+        String email=signedIn?p.optString("email","").trim():"";
+        String account=!signedIn?"No ChatGPT account is signed in here.":
+            email.isEmpty()?"The selected account has no email to compare.":
+            "This app uses\n"+email;
+        main.post(()->{
+            Activity owner=activity;
+            if(owner==null||!resumed||owner.isFinishing()||owner.isDestroyed()||ticket!=version.get())return;
+            new android.app.AlertDialog.Builder(owner)
+                .setTitle("Check ChatGPT usage")
+                .setMessage(account+"\n\nCheck the email in ChatGPT before reviewing Usage or changing credit settings. If it differs, stop. This app can’t select an account in ChatGPT.")
+                .setNegativeButton("Close",null)
+                .setNeutralButton("Copy link",(dialog,button)->{
+                    android.content.ClipboardManager clip=(android.content.ClipboardManager)owner.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if(clip!=null)clip.setPrimaryClip(android.content.ClipData.newPlainText("ChatGPT Usage","https://chatgpt.com/settings/usage"));
+                })
+                .setPositiveButton("Open ChatGPT",(dialog,button)->{
+                    // Package-only launch, no URL, account hint, tokens or project data.
+                    try{
+                        owner.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                            .setPackage("com.openai.chatgpt").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+                    }catch(RuntimeException unavailable){
+                        android.widget.Toast.makeText(owner,"ChatGPT couldn’t open. Check Usage on a signed-in device.",android.widget.Toast.LENGTH_LONG).show();
+                    }
+                }).show();
+        });
+    }
     private void open(String url)throws Exception{
         if(activity==null)throw new IOException();
         Intent browser=new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
@@ -274,10 +305,20 @@ final class ChatAssistant {
         if(ticket!=version.get())return;
         stage="Plan permissions";
         JSONObject next=credentials(tokens,null,now()).put("client",client).put("sub",identity.getString("sub"))
-            .put("email",identity.optString("email",null));
+            .put("email",identity.optString("email",p.optString("email",null)));
+        if(p.has("email")&&!p.getString("email").equalsIgnoreCase(next.optString("email")))
+            throw new Notice("The email changed. Your saved account was kept. Check the account before reconnecting.");
         stage="Save account";
         profiles().put(i,next);
-        db.remove("pending");select(i);
+        db.remove("pending");
+        int previous=db.optInt("selected",-1);
+        JSONObject prior=profiles().optJSONObject(previous);
+        // Adding another account must not silently redirect future requests.
+        if(previous!=i&&prior!=null&&prior.has("sub")){
+            save();
+            return;
+        }
+        select(i);
         stage="Plan permissions";
         if(!granted(next.optString("scope")))
             throw new Notice("Signed in. Enable ChatGPT plan use to request suggestions.");
@@ -315,7 +356,9 @@ final class ChatAssistant {
             JSONArray keys=new JSONObject(net.request(ISSUER+"/.well-known/jwks.json",null,null,false)).getJSONArray("keys");
             try{
                 JSONObject id=refreshClaims(next.getString("id_token"),client,subject,keys,next.getLong("received"));
-                email=id.optString("email",email);
+                String renewed=id.optString("email",email);
+                if(email!=null&&!email.equalsIgnoreCase(renewed))throw new SecurityException();
+                email=renewed;
             }catch(Exception invalid){clear(p);throw new Notice("Could not verify renewal for this account. Sign in again.");}
             next.remove("received");
         }else next.put("id_token",p.getString("id_token"));
@@ -355,6 +398,21 @@ final class ChatAssistant {
         stage="Load models";
         textModels=new JSONArray();
         textModels=catalog(net.request(API+"/models",access(),null,false),false);
+    }
+    private String checkPlan(JSONObject data,int ticket)throws Exception{
+        String model=data.getString("model");
+        // Refresh the list first. Cached sign-in alone does not prove live access.
+        discoverText();
+        if(ticket!=version.get())throw new Notice("Canceled.");
+        for(int i=0;i<textModels.length();i++){
+            if(model.equals(textModels.getJSONObject(i).getString("slug"))){
+                stage="Test request";
+                String token=access();
+                if(ticket!=version.get())throw new Notice("Canceled.");
+                return net.check(model,token).toString();
+            }
+        }
+        throw new Notice("This model is no longer listed. Choose another model to test.");
     }
     private String extend(JSONObject data)throws Exception{
         stage="Design tool";
@@ -414,7 +472,7 @@ final class ChatAssistant {
             stage="Saved accounts";
             try{
                 JSONObject data=new JSONObject(payload);
-                if(!op.equals("usage")&&!op.equals("cancel"))load();
+                if(!op.equals("cancel"))load();
                 switch(op){
                     case "status":case "cancel":break;
                     case "login":
@@ -422,10 +480,11 @@ final class ChatAssistant {
                         try{login(data.getInt("index"),ticket,data.optBoolean("consent",false));}
                         finally{signingIn=false;}
                         break;
-                    case "usage":stage="Browser";open("https://chatgpt.com/settings/usage");break;
+                    case "usage":stage="Usage";showUsage(ticket);break;
                     case "select":select(data.getInt("index"));break;
                     case "signOut":stage="Sign out";signOut();break;
                     case "textModels":discoverText();break;
+                    case "checkPlan":result=checkPlan(data,ticket);break;
                     case "extend":result=extend(data);break;
                     default:return;
                 }

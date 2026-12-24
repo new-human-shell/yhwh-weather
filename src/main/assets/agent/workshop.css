@@ -55,3 +55,6 @@
 .ws-card .ws-list .ws-line{padding-top:6px}
 .ws-card .ws-list button{width:auto}
 [data-workshop]:empty{display:none!important}
+#ws-test-info{display:grid;gap:7px}
+#ws-receipt{background:var(--ws-tint);padding:10px;border-radius:var(--ws-r);font:13px/1.5 system-ui;white-space:pre-line;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;scroll-margin-top:85px}
+#ws-receipt::first-line{color:var(--ws-accent);font-weight:700}
