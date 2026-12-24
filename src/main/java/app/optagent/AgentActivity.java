@@ -18,9 +18,10 @@ import android.window.OnBackInvokedDispatcher;
  * SettingsAdapter implements a small allowlist specific to the containing app. */
 public final class AgentActivity extends Activity {
     static final String APP_NAME = "YHWH Weather";
-    static final String APP_VERSION = "2.3.0";
+    static final String APP_VERSION = "2.3.3";
     static final String RETURN_SCHEME = "yhwh-weather-agent";
     private WebView web;
+    private org.yhwh.runtime.NativeCapabilities capabilities;
     private FolderStream folders;
     private ChatAssistant assistant;
     private SnippetFiles snippets;
@@ -57,6 +58,7 @@ public final class AgentActivity extends Activity {
         folders=new FolderStream(this,web);
         web.addJavascriptInterface(folders,"FolderStream");
         DeviceTools.install(this,web);
+        capabilities=org.yhwh.runtime.NativeCapabilities.install(this,web,LocalAssets.HOME);
         web.addJavascriptInterface(snippets,"Snippets");
         web.addJavascriptInterface(new SettingsHost(),"SettingsHost");
         root.addView(web,new FrameLayout.LayoutParams(-1,-1));
@@ -100,6 +102,7 @@ public final class AgentActivity extends Activity {
     @Override public void onBackPressed(){back();}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(capabilities!=null&&capabilities.onActivityResult(request,result,data))return;
         if(folders!=null)folders.result(request,result,data);
         snippets.result(request,result,data);
     }
@@ -111,7 +114,13 @@ public final class AgentActivity extends Activity {
         if(assistant!=null)assistant.onPause(this);
         super.onPause();
     }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(capabilities!=null)capabilities.onRequestPermissionsResult(request,permissions,results);
+    }
+
     @Override protected void onDestroy(){
+        if(capabilities!=null)capabilities.close();
         if(assistant!=null)assistant.detach(this);
         if(web!=null){
             web.removeJavascriptInterface("Plan");

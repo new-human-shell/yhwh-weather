@@ -45,7 +45,7 @@ async function run(browser,asset){
  const workshop=async()=>{
   await p.waitForSelector(open,{state:'attached'});
   if(!await p.isVisible('#ws-dialog'))await p.click(open);
-  await p.waitForSelector('#ws-examples button');
+  await p.waitForSelector('#ws-ask');
  };
  const leave=async()=>{if(await p.isVisible('#ws-dialog'))await p.click('#ws-done')};
  const load=async()=>{await p.reload();await p.waitForSelector(open,{state:'attached'});await leave()};

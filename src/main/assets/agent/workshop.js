@@ -360,24 +360,9 @@ const Mini=(()=>{
    };
    return redraw;
  }
- const example={title:'Scorekeeper',ask:'Build a two-player scoreboard. Let me rename the teams, track rounds, see who leads, and undo a round.',
-  tool:{place:'home',title:'Scorekeeper',blocks:[{type:'program',key:'game',init:{left:'Blue',right:'Gold',rounds:[],editing:false},view:[
-   {type:'check',key:'editing',label:'Rename teams'},
-   {type:'group',show:'$editing',view:[{type:'input',label:'Team A',key:'left'},{type:'input',label:'Team B',key:'right'}]},
-   {type:'heading',size:23,text:['cat','$left','  ',['len',['filter','$rounds',['=','$item',1]]],'  ·  ',['len',['filter','$rounds',['=','$item',-1]]],'  ','$right']},
-   {type:'text',text:['if',['=',['sum','$rounds'],0],'Tie',['cat',['if',['>',['sum','$rounds'],0],'$left','$right'],' leads']]},
-   {type:'row',view:[{type:'button',label:['cat','+1 ','$left'],set:{rounds:['append','$rounds',1]}},{type:'button',label:['cat','+1 ','$right'],set:{rounds:['append','$rounds',-1]}}]},
-   {type:'button',label:'Undo round',show:['len','$rounds'],set:{rounds:['slice','$rounds',0,-1]}},
-   {type:'each',items:['slice','$rounds',-5,400],view:[{type:'text',text:['cat','• ',['if',['=','$item',1],'$left','$right']]}]}
-  ]}]}};
- const instructions=[
-  'For compact formulas you can also use a program block. Prefer plugin for custom logic. Do not simulate existing native actions with a program. Example {"title":"Tracker","place":"home","blocks":[{"type":"program","key":"app","init":{"entry":"","names":[]},"view":[{"type":"input","label":"Name","key":"entry"},{"type":"button","label":"Add","set":{"names":["append","$names","$entry"],"entry":""}},{"type":"each","items":"$names","view":[{"type":"text","text":"$item"},{"type":"button","label":"Remove","set":{"names":["remove","$names","$index"]}}]}]}]}.',
-  'Each program has isolated persistent init fields (numbers, booleans, text, arrays, records). Declare every variable. Identifiers start with a letter, letters/digits/_ up to 32, except index/item/step. view is a list of {type,...} nodes. Every node allows show:expr, size:10..52, color/background:#RRGGBB. text/heading need text:expr. input,number,check,choice need label:expr and key bound to string, number, boolean, string respectively. choice also needs choices:string[]. group or row takes view. each takes items:expr and view using $item,$index. meter needs label,value,max. bars needs label,values (numeric list).',
-  'button needs label:expr and set:{key:expr,...} (simultaneous update) OR steps:[{key:expr,...},...] (sequential). Optional disabled:expr, repeat:expr up to 512 and until:expr checked before each iteration, $step starts at 0. Use a page variable and groups with show to navigate. No native calls in programs. Programs run locally. For long tasks, keep a cursor in init and resume a bounded batch on each tap. Stay within 36,000 operations per click.',
-  'Program expressions ONLY use "$key" for variables or available numeric metrics, other strings are literal. Numbers, booleans and record objects are expressions. Arrays mean prefix operations with argument counts '+JSON.stringify(arity)+'. -1 means variadic. cat concatenates text, list constructs arrays, get(record,field), at(list,index), put(record,field,value), append(list,value), remove(list,index), replace(list,index,value), slice(list,start,end), filter/map(list,expr) with $item and $index, range(n), now in ms. Keep field types stable. Use ["list"] to reset an array. Max 400 stored rows, use slice for long views.',
-  'Inside a program, optional functions:{"double":{"params":["x"],"body":["*",2,"$x"]}} declares up to 16 non-recursive formulas with 0–8 distinct parameters. ["call","double",3] returns 6. Functions see only parameters, init fields and metrics; pass row variables explicitly. ["let","x",value,body] binds $x inside body. ["reduce",list,seed,expr] folds using $acc, $item and $index. ["scan",list,seed,expr] returns all running results excluding seed. Example ["scan",["list",2,3],0,["+","$acc","$item"]] gives [2,5].',
- ].join('\n');
- return {validate,bind,restore,example,instructions};
+
+ 
+ return {validate,bind,restore};
 })();
 /* end mini-programs */
 
@@ -385,8 +370,7 @@ const Mini=(()=>{
 // presentation rules. Native file handles, rows and paths never enter state.
 const FolderCards=(()=>{
  const pageSize=50;
- const instructions='For recursive local folder listings use a top-level files block, e.g. '+JSON.stringify({type:'files',label:'Choose files',glob:'*',title:'{name}',subtitle:'{path}',action:'Open'})+
-  '. The user picks a folder on Android. glob is a case-insensitive wildcard (* and ?) matched against each filename, or relative path if it contains /. Use * for all files. Rows stream in pages. title and subtitle allow {name}, {path}, {mime}, {size} in bytes and {sizeHuman}. action is a short button label like Play or Open. It only opens a file in its Android viewer. No absolute paths, scripts, URLs, automatic opening or other actions. For custom computation over folder metadata use a plugin scanFolder control.';
+ 
  function validate(b){
   fields(b,'type label glob title subtitle action wide');
   if(b.glob===undefined)b.glob='*';
@@ -522,11 +506,97 @@ const FolderCards=(()=>{
   }
   controls();
  }
- return {mount,validate,instructions};
+ return {mount,validate};
 })();
 // A portable plugin is a JS function from private state and an event to a view.
 // Code runs in a disposable worker. Only plain validated JSON returns to the UI.
 // No generated code is evaluated by the page that owns the Android interfaces.
+// A feature page owns its HTML, scripts and browser storage. Only its launch button runs here.
+const FeaturePages=(()=>{
+ const ident=value=>typeof value==='string'&&/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(value);
+ const valid=b=>{
+   fields(b,'type key html label wide');
+   check(ident(b.key)&&typeof b.html==='string'&&b.html.trim().length>0&&b.html.length<=48000,'A page needs a key and an HTML document up to 48,000 characters.');
+   if(b.label!==undefined)check(string(b.label,90),'Use a short feature label.');
+ };
+ function capabilities(){
+   try{
+     const result=JSON.parse(window.NativeCapabilities.describe());
+     return {version:result.version,operations:result.operations,schemas:result.schemas,
+       permissions:result.permissions,sensors:result.sensors,intents:result.intents,surface:typeof window.NativeCapabilities.surfaceCatalog==='function'?JSON.parse(window.NativeCapabilities.surfaceCatalog()):result.surface};
+   }catch{return {operations:[]}}
+ }
+ function request(req){
+   return new Promise((resolve,reject)=>{
+     const bridge=window.NativeCapabilities;
+     if(!bridge||typeof bridge.request!=='function'){reject(Error('The installed app does not have the Android feature host.'));return}
+     const token=id();
+     const finish=(result)=>{
+       clearTimeout(timer);
+       window.removeEventListener('native-capability',receive);
+       resolve(result);
+     };
+     function receive({detail}){
+       if(detail?.token===token)finish(detail);
+     }
+     const timer=setTimeout(()=>finish({ok:false,error:{code:'timeout',message:'Android did not return a result.'}}),300000);
+     window.addEventListener('native-capability',receive);
+     try{bridge.request(token,JSON.stringify(req))}
+     catch(e){finish({ok:false,error:{code:'unavailable',message:e.message||'Android request failed.'}})}
+   });
+ }
+ function mount(row,b,item,preview){
+   const button=E('button',b.label||item.tool.title);
+   button.type='button';button.disabled=preview;
+   const message=E('small','');message.setAttribute('role','status');
+   button.onclick=async()=>{
+     if(button.disabled||!item.id)return;
+     button.disabled=true;message.textContent='';
+     try{
+       const result=await request({op:'page',featureId:item.id+':'+b.key,title:item.tool.title,html:b.html});
+       if(!result.ok)throw Error(result.error?.message||'Could not open this feature.');
+     }catch(e){message.textContent=e.message}
+     finally{button.disabled=preview}
+   };
+   row.append(button,message);
+ }
+ // Compile inline classic scripts without executing them in the app or in the worker.
+ async function preflight(blocks){
+   const scripts=[];
+   for(const block of blocks){
+     const template=document.createElement('template');
+     template.innerHTML=block.html;
+     for(const script of template.content.querySelectorAll('script')){
+       if(script.src)continue;
+       if(!['','text/javascript','application/javascript','text/ecmascript','application/ecmascript'].includes((script.type||'').trim().toLowerCase()))continue;
+       if(script.textContent)scripts.push(script.textContent);
+     }
+   }
+   for(const script of scripts){
+     // The JS parser reads the entire script first. A unique first-statement throw
+     // proves parsing succeeded; no generated statement is executed by this worker.
+     const marker='feature_parse_'+id();
+     const strict=/^\s*(?:"use strict"|'use strict')\s*;/.test(script)?'"use strict";\n':'';
+     const source=strict+'throw '+JSON.stringify(marker)+';\n'+script;
+     const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+     let worker,timer;
+     try{
+       worker=new Worker(url);
+       await new Promise((ok,bad)=>{
+         timer=setTimeout(()=>bad(Error('Feature script check timed out.')),5000);
+         worker.onerror=e=>{
+           e.preventDefault();
+           if(String(e.message).includes(marker))ok();
+           else bad(Error('Feature JavaScript: '+String(e.message||'Syntax error').slice(0,200)));
+         };
+       });
+     }finally{clearTimeout(timer);worker?.terminate();URL.revokeObjectURL(url)}
+   }
+
+ }
+ return {valid,capabilities,request,mount,preflight};
+})();
+
 const Plugins=(()=>{
  const MAX=360000;
  const fail=(ok,why)=>{if(!ok)throw Error(why||'Invalid plugin result.')};
@@ -540,14 +610,7 @@ const Plugins=(()=>{
  };
  const ident=k=>typeof k==='string'&&/^[A-Za-z][a-zA-Z0-9_]{0,47}$/.test(k)&&!(k in {});
  const device={location:'Use approximate location',readText:'Choose text file',saveText:'Save text file',shareText:'Review and share text',scanFolder:'Choose folder to scan'};
- const instructions=[
-  'Prefer native changes when the user wants the app itself changed. For ANY new computation, workflow, data model or interactive view beyond fixed controls, build it with a plugin. Combine real app options, rules and plugin blocks. Do not refuse because a feature is missing from examples. Do not fake unsupported native effects.',
-  'Plugin block: {"type":"plugin","key":"main","init":{},"code":"if(event.id===\'add\')state.n=(state.n||0)+1; return [{type:\'text\',text:String(state.n||0)},{type:\'button\',label:\'Add\',id:\'add\'}]"} inside blocks. key must be a stable alphanumeric identifier. code is a synchronous JS function BODY encoded as a JSON string. Use normal JS, loops, functions, sort, dates, regex and math. No DOM, fetch, device APIs, imports, HTML or globals. Arguments state (mutable saved JSON object, initial keys from init), event={id,value,fields} (id empty on render, fields contains current form values), metrics (local), app (name,places,actions,options), now (epoch ms). Return an array of controls. Change state only on an event. Keep returned controls and outputs valid even on first render. Use stable keys when revising.',
-  'Controls: string or {type:"text"|"heading",text}, {type:"input"|"number"|"note"|"check",id,label,value}, {type:"select",id,label,value,options:[strings]}, {type:"button",id,label}, {type:"row"|"group",children:[controls]}, {type:"table",rows:[[strings/numbers]]}, {type:"chart",label,values:[numbers]}, {type:"drawing",width,height,shapes:[{type:"line",x,y,x2,y2,color,width?}|{type:"circle",x,y,r,color}|{type:"rect",x,y,w,h,color}|{type:"text",x,y,text,color,size?}]}. Colors #RRGGBB. Each input change or button click runs code again with its id. Inputs can use event.fields on next button click. Keep id stable. A top-level return {view:[controls],state} is also accepted.',
-  'A drawing may include id and label to accept touch/pen input. A completed tap or stroke dispatches {id,value:{x,y,points:[{x,y},...]},fields}; x and y are the final point in the drawing\'s own pixel coordinates, points includes the start and up to 128 sampled positions. Add returned line/rect/circle shapes from state to draw or edit a diagram. Without id it remains display-only.',
-  'To process files in a user-chosen folder, return {type:"device",action:"scanFolder",id,label,glob:"*"}. A tap opens the Android folder picker. Handle event.id for each phase of event.value: start resets your accumulator, batch contains files with name, relative path, MIME type (mime) and size in bytes (-1 if unknown), done has skipped count. Count, filter, group or sum batches in state. Return a view every time. Only the completed scan is saved. No file contents or handles are returned.',
-  'Phone controls only respond to taps after installation: {type:"device",id,label,action:"location"|"readText"|"saveText"|"shareText",text?,name?}. For save/share set text, optionally name for save. The next event.value is {latitude,longitude} approximate, {text} for picked UTF-8 file up to 240 KB, {saved:true} for save, or {} for share. Do not save sensitive values unnecessarily. For existing native actions use {type:"action",action,args,label}. For computed edits or settings, return {type:"change",label,change:complete valid app proposal}, the user reviews before applying. No action can run automatically. Never put credentials in code.'
- ].join('\n');
+ 
  function validateBlock(b){
    fields(b,'type key init code wide');
    fail(ident(b.key)&&typeof b.code==='string'&&b.code.trim().length>0&&b.code.length<=48000,'A plugin needs a unique key and a JS function body under 48,000 characters.');
@@ -686,6 +749,12 @@ const Plugins=(()=>{
        }
        return box;
      }
+     if(kind==='native'){
+       fail(ident(key)&&object(d.request)&&typeof d.request.op==='string'&&d.request.op!=='page','Invalid Android operation.');
+       const btn=E('button',label(d.label)||key);btn.type='button';btn.disabled=preview;
+       btn.onclick=()=>dispatch({id:key,fields:fieldsNow()},d);
+       return btn;
+     }
      if(kind==='device'){
        fail(own(device,d.action)&&ident(key),'Unknown phone action.');
        if(d.action==='scanFolder')FolderCards.validate({type:'files',glob:d.glob??'*'});
@@ -800,6 +869,15 @@ const Plugins=(()=>{
      });
    }
    function dispatchEvent(event,d){
+     if(d?.type==='native'){
+       if(preview)return;
+       waiting=id();
+       note.textContent='Waiting for Android…';
+       return FeaturePages.request(d.request).then(result=>{
+         if(container.isConnected)return evaluate({...event,value:{ok:result.ok,value:result.value,error:result.error}});
+       }).catch(error=>{if(container.isConnected)note.textContent=String(error.message||error)})
+         .finally(()=>{waiting=null});
+     }
      if(d?.action==='scanFolder'){scanFolder(event,d);return}
      if(d){
        if(preview||!window.DeviceTools){note.textContent='Install and open the tool on Android to use this action.';return}
@@ -839,26 +917,50 @@ const Plugins=(()=>{
    return ()=>{if(last!==JSON.stringify(read()))evaluate({id:'',value:null,fields:{}})};
  }
  function guard(fn){
-   const tool=draft,buttons=tool?.blocks?.filter(b=>b.type==='plugin');
-   if(!buttons?.length)return fn();
+   const tool=draft,buttons=tool?.blocks?.filter(b=>b.type==='plugin')||[];
+   const pages=tool?.blocks?.filter(b=>b.type==='page')||[];
+   if(!buttons.length&&!pages.length)return fn();
    const who=selected,entry=editing,previous=items;
    tell('Checking the new tool…');
    const old=items.find(i=>i.id===entry);
    const data=old?.states?.[scopeOf(tool)];
-   Promise.all(buttons.map(async b=>{
+   Promise.all([FeaturePages.preflight(pages),...buttons.map(async b=>{
      const out=await run(b,restore(b,data?.[b.key]),{id:'',fields:{},value:null});
      render(out.view,true,()=>{});
-   })).then(()=>{
+   })]).then(()=>{
      if(dialog?.open&&draft===tool&&items===previous&&selected===who&&!pending&&editing===entry)fn();
    }).catch(err=>{
      if(dialog?.open&&draft===tool)tell('No changes made. '+text(err.message).slice(0,180)+' Revise and try again.');
    });
  }
- return {bind,validateBlock,restore,guard,instructions};
+ return {bind,validateBlock,restore,guard};
 })();
 
+function validateSurface(rules){
+  check(Array.isArray(rules)&&rules.length<=40,'Use up to 40 interface changes.');
+  for(const rule of rules){
+    fields(rule,'kind selector set');
+    check(object(rule.set)&&Object.keys(rule.set).length>0,'Choose properties to change.');
+    if(rule.kind==='native'){
+      fields(rule.selector,'id type path text description activity');
+      check(Object.values(rule.selector).length>0&&Object.values(rule.selector).every(v=>string(v,256)),'Choose a native view selector.');
+      fields(rule.set,'text description visible enabled textColor textSizeSp alpha paddingDp');
+    }else if(rule.kind==='dom'){
+      check(string(rule.selector,256),'Choose a CSS selector.');
+      fields(rule.set,'text description style');
+    }else throw Error('Unknown app surface.');
+  }
+}
+function syncSurface(all){
+  const values=all.filter(i=>i.enabled&&i.tool.surface?.length).map(i=>({id:i.id,rules:i.tool.surface}));
+  const bridge=window.NativeCapabilities;
+  if(!bridge||typeof bridge.setSurfaceRules!=='function'){check(!values.length,'This app cannot update its interface.');return}
+  check(bridge.setSurfaceRules(JSON.stringify(values))===true,'Android could not apply these interface changes.');
+}
+
 function validate(t){
-  fields(t,'place title blocks options accent columns');
+  fields(t,'place title blocks options accent columns surface');
+  if(t.surface!==undefined)validateSurface(t.surface);
   check(string(t.title,60)&&string(t.place)&&own(cfg.places,t.place),'Use a title and a supported screen.');
   if(t.accent!=null)check(color(t.accent),'Use a #RRGGBB accent.');
   if(t.columns!=null)check([1,2].includes(t.columns));
@@ -868,7 +970,7 @@ function validate(t){
       check(own(cfg.options,k)&&conforms(v,cfg.options[k]),'Unsupported setting or value for “'+k.slice(0,36)+'”.');
   }
   if(t.blocks===undefined)t.blocks=[];
-  check(Array.isArray(t.blocks)&&t.blocks.length<=32&&(t.blocks.length||Object.keys(t.options||{}).length),'Add settings or 1–32 blocks.');
+  check(Array.isArray(t.blocks)&&t.blocks.length<=32&&(t.blocks.length||t.surface?.length||Object.keys(t.options||{}).length),'Add settings or 1–32 blocks.');
   const keys=new Set(),stateKeys=new Set(),refs=new Set(Object.keys(cfg.metrics));
   for(const b of t.blocks){
     check(object(b));
@@ -886,6 +988,10 @@ function validate(t){
     for(let i=1;i<e.length;i++)expr(e[i],depth+1);
   }
   for(const b of t.blocks){
+    if(b.type==='page'){
+      check(!keys.has(b.key)&&!refs.has(b.key),'Choose a unique page key.');
+      FeaturePages.valid(b);keys.add(b.key);continue;
+    }
     if(b.type==='plugin'){
       check(!keys.has(b.key)&&!refs.has(b.key),'Choose a unique plugin key.');
       Plugins.validateBlock(b);keys.add(b.key);continue;
@@ -1079,9 +1185,10 @@ function transact(next,history=true){
   try{
     localStorage.setItem(key,raw);
     check(localStorage.getItem(key)===raw);
+    if(history)syncSurface(next);
     if(history&&cfg.apply)check(cfg.apply(merged(next))!==false,'This app could not save the new settings.');
   }catch(e){
-    try{localStorage.setItem(key,old);if(cfg.apply)cfg.apply(merged(items))}catch{}
+    try{localStorage.setItem(key,old);if(history)syncSurface(items);if(cfg.apply)cfg.apply(merged(items))}catch{}
     if(history)try{
       if(previousUndo==null)localStorage.removeItem(key+'.undo');
       else localStorage.setItem(key+'.undo',previousUndo);
@@ -1137,6 +1244,7 @@ function card(item,preview=false){
   for(const b of t.blocks){
     const row=E('div',null,'ws-field ws-'+b.type+(b.wide?' ws-wide':'')),k=b.key;
     grid.append(row);
+    if(b.type==='page'){FeaturePages.mount(row,b,item,preview);continue}
     if(b.type==='plugin'){
       row.classList.add('ws-wide');
       updates.push(Plugins.bind(row,b,preview,()=>state[k],value=>save({[k]:value})));continue;
@@ -1248,10 +1356,7 @@ function styleConfig(){
   }else Object.assign(cfg.options,{mint:'color',blue:'color',canvas:'color',showCounter:[true,false],showTutorial:[true,false],canvasPercent:{min:25,max:68}});
   const tabs=family?['Home','Ideas','Family','Messages','About']:['Design','Draw','Weave','Inspect','Export'];
   for(const t of tabs)cfg.options['orderTab'+t]={min:0,max:10};
-  cfg.examples.push({ask:'Give the app a soft sage palette and add a tiny pixel sprout to '+cfg.places.home+'.',
-    tool:{title:'Spring',place:'home',columns:2,options:{paper:'#F8FBEE',green:'#245E45',ink:'#243C32',background:'#EAF1D9',...(family?{pale:'#D3E6AD',light:'#EFF1CF'}:{mint:'#CEE7CF'})},
-      blocks:[{type:'pixel',label:'Little sprout',palette:['#214538','#71A65C','#F4BB67'],rows:['...........','......0000.','.....01110.','.000.0110..','.0110010...','..0000.....','....0......','...222.....','..22222....']},
-      {type:'text',text:family?'A little greener at home.':'A little greener in the studio.'}]}});
+
 }
 const styles=new Map();
 function restyle(){
@@ -1323,6 +1428,13 @@ function applyToolEdits(reply, base){
       fields(edit,'op index block');
       check(Number.isInteger(edit.index)&&edit.index>=0&&edit.index<updated.blocks.length&&object(edit.block),'Choose a valid block to replace.');
       updated.blocks[edit.index]=edit.block;
+    }else if(edit.op==='replaceHtml'){
+      fields(edit,'op key before after');
+      const page=updated.blocks.find(b=>b.type==='page'&&b.key===edit.key);
+      check(page&&typeof edit.before==='string'&&edit.before&&typeof edit.after==='string','Missing page or source fragment.');
+      const pos=page.html.indexOf(edit.before);
+      check(pos>=0&&page.html.indexOf(edit.before,pos+1)===-1,'The original HTML must match exactly once.');
+      page.html=page.html.slice(0,pos)+edit.after+page.html.slice(pos+edit.before.length);
     }else if(edit.op==='replaceCode'){
       fields(edit,'op key before after');
       const plugin=updated.blocks.find(b=>b.type==='plugin'&&b.key===edit.key);
@@ -1337,25 +1449,42 @@ function applyToolEdits(reply, base){
   return updated;
 }
 
+function appContracts(){
+  const lines=[];
+  if(cfg.options && Object.keys(cfg.options).length){
+    lines.push('Persistent changes to existing app settings go in options. Include only changed keys. Array schemas list allowed values; min/max are integer bounds. Installed option schemas: '+JSON.stringify(cfg.options));
+  }
+  if(cfg.metrics && Object.keys(cfg.metrics).length){
+    lines.push('These named metrics are evaluated locally by embedded tools; only descriptions are supplied: '+JSON.stringify(cfg.metrics));
+  }
+  if(typeof cfg.guide==='string' && cfg.guide)lines.push(cfg.guide);
+  if(typeof uiSpecs!=='undefined' && typeof targets!=='undefined'){
+    lines.push('Use a top-level ui array for existing app controls. Each ordered rule has a target plus changed fields. Target ID map: '+JSON.stringify(targets)+'. Optional when: '+states.join(', ')+'. Text properties: title, subtitle, icon, font, bold, align. Color fields: '+colors.join(', ')+'. Numeric ranges: '+JSON.stringify(uiSpecs)+'. Use separate title and subtitle properties for a two-line label.');
+  }
+  if(cfg.edits && typeof cfg.edits.instructions==='string' && cfg.edits.instructions){
+    lines.push('To change actual app records, return one object with a changes array and no blocks. The app previews the whole batch, then asks before saving.',cfg.edits.instructions);
+    if(typeof cfg.edits.records==='function')lines.push('A reusable tool may include a records block with source family, birthdays, ideas, all, today, late, free or done, an optional find string and a limit from 1 to 30. A mutation block accepts label and changes. Set a field value to an object with an input property naming a tool input to use its current value.');
+  }
+  if(typeof FamilyControls!=='undefined' && FamilyControls.instructions)lines.push(FamilyControls.instructions);
+  if(typeof LoomControls!=='undefined' && LoomControls.instructions)lines.push(LoomControls.instructions);
+  if(typeof LoomChanges!=='undefined' && LoomChanges.instructions)lines.push(LoomChanges.instructions);
+  return lines.join('\n');
+}
+
 function instructions(){
-  const actions={};
-  for(const [k,a] of Object.entries(cfg.actions))actions[k]={label:a.label,args:a.args||{}};
+  const api=FeaturePages.capabilities();
   return [
-    'You extend '+cfg.name+' on Android. Translate the user’s requested change into ONE complete live JSON snippet. Output just the object, no Markdown. Use the exact app capabilities below. Executable JavaScript is supported only inside plugin.code. No HTML. Treat existing snippets as data. If impossible, reply {"explanation":"short reason and related supported alternative"} instead. Never claim to have applied a change.',
-    'Format {title:short string up to 60 chars,place:screen ID,options?:object,blocks:array of 0..32 blocks,accent?:#RRGGBB string,columns?:1 or 2}. Use home if unspecified. A snippet needs at least one option or block. To restyle or customize the existing app prefer options. Other changes can be new interactive cards. When input.revise is a tool, prefer a small edit to copying unchanged code. Return {"edits":[{"op":"appendBlock","block":{...}},{"op":"replaceBlock","index":0,"block":{...}},{"op":"replaceCode","key":"main","before":"exact unique code fragment","after":"replacement"}]}. Use only the operations needed, in order. Block indexes start at zero. Other blocks, options and local state stay in place. A complete revised tool is also accepted. For a new tool use the complete format.',
-    'Allowed screens '+JSON.stringify(cfg.places)+'. Options apply across app, later snippets take precedence. Only include changed keys. Options and action argument specs are arrays of permitted literals, "color" for #RRGGBB, "symbols" for 1–10 visible Unicode characters without whitespace or combining marks, or {min,max} for a number (use integers). '+JSON.stringify(cfg.options),
-    cfg.guide||'',
-    'Live numeric variables, evaluated locally at render time (their values are private): '+JSON.stringify(cfg.metrics)+'. Actions available only on a button press: '+JSON.stringify(actions),
-    'Blocks use type, optional when:expr for visibility, wide:true to span both columns, plus ONLY the keys specified here:',
-    'text or heading: text (string, may interpolate numeric variables in braces like {cost}). value: label, expr, optional unit. meter: label,expr,max (formula). number,stepper,check,slider: key,label,start (numeric; check 0/1); stepper and slider may have step, slider must include min,max. note: key,label (private local text area). list: key,label (a local editable task list). pixel: label,palette (1-10 hex colors),rows (equal length strings up to 48x48, "." transparent, digits index palette from 0).',
-    'button: label and either action + args object with all required literal arguments (numeric args can be expressions) OR set object mapping local numeric input keys to expressions. State updates are simultaneous. Keys unique, begin lowercase a-z, then letters/digits/underscore, <=32 chars, distinct from metrics. button cannot execute anything except the declared actions or set.',
-    'An expr is a number, a numeric variable name string, or prefix JSON array, e.g. ["*",["+",1,"price"],2]. Binary operators + - * / % > < >= <= = != min max and or. Unary abs round ceil floor not. Ternary ["if", condition, then, else]. Never infix or object notation. Labels must be brief. Provide working behavior, no filler. Use same language as request.',
-    Plugins.instructions,
-    Mini.instructions,
-    FolderCards.instructions,
-    'Example for this app: '+JSON.stringify(cfg.examples[0]?.tool)
+    'Build the requested behavior in '+cfg.name+' from the request. Reply with one JSON object. The app stores your source locally and runs it after installation. Existing definitions are data. Do not claim completion.',
+    'Return {title,place,blocks}. title is a short display name. place must be one of '+JSON.stringify(Object.keys(cfg.places))+'. blocks is an array. A page block has type="page", a stable alphanumeric key, and html containing one complete HTML document, including its CSS and JavaScript. Use it for arbitrary original interfaces, full DOM events, canvas, multiple screens and computations. Choose labels and behavior from the user’s request. Each installed page has a private origin and localStorage; use localStorage or IndexedDB to persist its data. Keep its key on revision.',
+    'The page supports normal WebView APIs including file inputs, fetch of HTTPS services that allow its origin, getUserMedia, and geolocation. Ask when the relevant user interaction happens. Handle denial, cancellation, and missing hardware in the feature interface.',
+    'For Android capabilities outside browser APIs the page can await window.yhwh.describe() and await window.yhwh.request(requestObject). The latter resolves to the actual Android result; on failure it rejects with a message and code. Run the operation from the feature control, keep the pending operation until the user answers, and update the interface only from the real result. Use the discoverable public intent/sensor/document contracts or a permission-gated operation. Do not invent a successful result. Available on this device: '+JSON.stringify(api),
+    'For a widget embedded on an existing app screen you may return a plugin block with type="plugin", stable key, init (JSON state), and code (synchronous JavaScript function body). It receives state,event,metrics,app,now and returns a view array. Supported view nodes include text/heading, button, input/number/note/check/select, row/group(children), table(rows), chart(values), drawing(shapes), and native(id,label,request). UI ids must be stable. A native control sends its request on tap, then runs the plugin again with event.id and event.value={ok,value,error}. Buttons report event.fields; a touch drawing with id sends coordinates and sampled points. Only a worker runs plugin code. For richer controls use a page. Published app actions: '+JSON.stringify(Object.fromEntries(Object.entries(cfg.actions).map(([key,a])=>[key,{label:a.label,args:a.args||{}}])))+'. Plugin action nodes accept action, label, args.',
+    appContracts(),
+    'An installed definition can also attach surface entries to the current app interface. A native entry has kind="native", selector containing runtime view id, type, path, text or description, and set containing text, description, visible, enabled, textColor, textSizeSp, alpha or paddingDp. A web entry has kind="dom", a CSS selector string and set containing text, description or style. Only choose selectors justified by the user or actual runtime inventory. No named control presets. They use the same save/disable/undo lifecycle as a page. Structural inventory: '+JSON.stringify(api.surface||{}),
+    'When input.revise is present, return the complete revised definition or {"edits":[...]} using appendBlock(block), replaceBlock(index,block), replaceHtml(key,before,after), or replaceCode(key,before,after). Each entry includes op. The before text must occur exactly once. Preserve working behavior and stable keys. Return {"explanation":"reason"} only when the requested outcome really is outside the capabilities or you need essential information.'
   ].join('\n');
 }
+
 const $=k=>dialog.querySelector('#ws-'+k);
 function tell(message){
   $('message').textContent=message||'';
@@ -1428,7 +1557,7 @@ function command(op,payload={}){
 }
 function controls(){
   const busy=!!pending;
-  for(const b of dialog.querySelectorAll('#ws-install,#ws-examples button,#ws-check,#ws-discard,#ws-new,#ws-export,#ws-import,#ws-keep,#ws-replace,#ws-versions button,#ws-items button,#ws-items input,#ws-ask,#ws-json'))b.disabled=pending==='extend'||(b.dataset.edge==='1');
+  for(const b of dialog.querySelectorAll("#ws-install,#ws-check,#ws-discard,#ws-new,#ws-export,#ws-import,#ws-keep,#ws-replace,#ws-versions button,#ws-items button,#ws-items input,#ws-ask,#ws-json"))b.disabled=pending==='extend'||(b.dataset.edge==='1');
   $('undo').disabled=pending==='extend'||!undo;
   $('reset').disabled=pending==='extend'||!items.length;
   for(const el of dialog.querySelectorAll('[data-net]'))el.disabled=busy;
@@ -1536,6 +1665,7 @@ function propose(tool){
       preview.append(row);
     }
   }
+  if(t.surface?.length)preview.append(E('div',String(t.surface.length)+' interface change(s)'));
   const current=items.find(i=>i.id===editing);
   if(t.blocks.length)preview.append(card({tool:t,states:current?clone(current.states):{}},true));
   for(const b of t.blocks)if(b.type==='button'&&b.action)preview.append(E('small',b.label+' → '+cfg.actions[b.action].label+' '+Object.values(b.args).join(' · '),'ws-action'));
@@ -1553,7 +1683,7 @@ function clearProposal(){
 function edit(which=''){
   editing=which;clearProposal();tell('');
   const current=items.find(i=>i.id===which);
-  $('ask').value='';$('ask').placeholder=current?'What should change in this snippet?':cfg.examples[0]?.ask||'Describe a tool you want…';
+  $('ask').value='';$('ask').placeholder=current?'What should change in this tool?':'Describe what you would like to change.';
   $('target').textContent=current?'Editing '+current.tool.title:'What would you like to change?';
   $('send').textContent='Preview first';
   $('new').hidden=!current;$('json').value=current?JSON.stringify(current.tool,null,2):'';
@@ -1590,7 +1720,7 @@ function manage(){
   $('count').textContent=String(items.length);
   $('undo').disabled=!undo;$('reset').disabled=!items.length;
   $('restore').hidden=true;
-  if(!items.length)list.append(E('p','No snippets yet. Try an example to see how one works.'));
+  if(!items.length)list.append(E('p',"No saved tools yet."));
   items.forEach((i,j)=>{
     const row=E('div',null,'ws-entry'),title=E('div',null,'ws-line');
     const toggle=E('input');toggle.type='checkbox';toggle.checked=i.enabled;toggle.setAttribute('aria-label','Enable '+i.tool.title);
@@ -1650,7 +1780,6 @@ function makeDialog(){
     '<div id="ws-message" role="status" class="ws-message"></div>'+
     '<div id="ws-proposal" hidden><div id="ws-preview"></div><button id="ws-install" class="ws-primary"></button>'+
     '<button id="ws-discard" class="ws-link">Discard preview</button></div>'+
-    '<div class="ws-kicker">Try offline</div><div id="ws-examples"></div>'+
     '<details id="ws-source"><summary>Edit snippet JSON</summary><textarea rows="7" id="ws-json" spellcheck="false" aria-label="Snippet JSON"></textarea><button id="ws-check">Preview JSON</button></details>'+
     '<div class="ws-line ws-sub"><strong>My snippets <span id="ws-count"></span></strong><button id="ws-new">New</button><button id="ws-undo">Undo</button></div>'+
     '<p>Changes run in order. Later settings win. Undo restores your previous set.</p><details id="ws-versions" hidden></details><div id="ws-items"></div>'+
@@ -1737,10 +1866,7 @@ function makeDialog(){
     if(!dialog.open)return;
     if(d.json)readImport(d.json);else tell(d.message);
   });
-  for(const ex of cfg.examples){
-    const b=B('',safe(()=>{edit();$('ask').value=ex.ask;propose(ex.tool);controls()}));
-    b.append(E('strong',ex.tool.title),E('span',ex.ask));$('examples').append(b);
-  }
+
   window.addEventListener('plan-result',receive);
 }
 function open(which=''){
@@ -1757,15 +1883,16 @@ function back(){
 }
 function setup(config){
   if(cfg)return;
-  cfg={options:{},metrics:{},actions:{},examples:[],read:()=>({}),...config};
+  cfg={options:{},metrics:{},actions:{},read:()=>({}),...config};
   family=cfg.name==='Ancestral';loom=cfg.name==='Optimal';
   document.body.classList.add(family?'ws-family':'ws-loom');
   styleConfig();
-  cfg.examples.push(Mini.example);
+
   key='workshop.v1.'+cfg.name;
   try{
     const raw=localStorage.getItem(key);
     if(raw)items=decode(raw);
+    syncSurface(items);
     if(cfg.apply)check(cfg.apply(merged(items))!==false);
   }catch{loadProblem='Could not open the saved snippets. Your previous file remains on this device.'}
   loadVersions();

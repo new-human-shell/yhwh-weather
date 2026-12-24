@@ -264,6 +264,37 @@ final class PlanProtocol {
             }
         }finally{c.disconnect();running=null;}
     }
+
+    // A terminal response may carry the complete output even when the stream
+    // sent only part of its text as deltas. Read assistant text in output order.
+    // Older responses without an output array keep their accumulated deltas.
+    static String completedText(JSONObject response, StringBuilder deltas) throws Notice {
+        JSONArray output = response == null ? null : response.optJSONArray("output");
+        StringBuilder result = deltas;
+        if (output != null) {
+            result = new StringBuilder();
+            for (int i = 0; i < output.length(); i++) {
+                JSONObject item = output.optJSONObject(i);
+                if (item == null || !"message".equals(item.optString("type"))
+                        || !"assistant".equals(item.optString("role"))) continue;
+                JSONArray content = item.optJSONArray("content");
+                if (content == null) continue;
+                for (int j = 0; j < content.length(); j++) {
+                    JSONObject part = content.optJSONObject(j);
+                    if (part == null || !"output_text".equals(part.optString("type"))) continue;
+                    Object value = part.opt("text");
+                    if (!(value instanceof String)) continue;
+                    String text = (String)value;
+                    if (text.length() > 66000 - result.length())
+                        throw new Notice("The reply was too long. Try asking for a smaller change.");
+                    result.append(text);
+                }
+            }
+        }
+        if (result.length() == 0) throw new Notice("No suggestion returned. Try another model.");
+        return result.toString();
+    }
+
     static String events(BufferedReader br)throws Exception{
         return events(br,null);
     }
@@ -285,7 +316,6 @@ final class PlanProtocol {
                 if(type.equals("response.output_text.delta"))text.append(event.optString("delta"));
                 if(text.length()>66000)throw new Notice("The reply was too long. Try asking for a smaller change.");
                 if(type.equals("response.completed")){
-                    if(text.length()==0)throw new Notice("No suggestion returned. Try another model.");
                     JSONObject response=event.optJSONObject("response");
                     if(response!=null){
                         if(!"completed".equals(response.optString("status","completed")))
@@ -300,7 +330,7 @@ final class PlanProtocol {
                             }
                         }
                     }
-                    return text.toString();
+                    return completedText(response,text);
                 }
                 if(type.equals("error")||type.equals("response.failed")||type.equals("response.incomplete")){
                     String code=errorCode(value);

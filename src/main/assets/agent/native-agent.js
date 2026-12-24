@@ -30,7 +30,7 @@
     'options.order is an ordered list of unique section names current,hourly,daily. Include all three; omitted sections follow in default order. To hide use the show booleans. options.dashboard orders up to 6 unique metrics from feels,wind,humidity,rain,nextRain,low,high. Colors #RRGGBB, sizes integers.',
     'options.alerts is an array of up to 6 {metric,op,value,text,color?}. metric is one of tempC,tempF,windKph,windMph,humidity,rain,nextRain,ageMinutes. op one of >=,>,<=,<. value integer -500..10000, text up to 100 characters. Choose meaningful thresholds. Only shows for matching cached data.',
     'options.ui is an array of up to 3 native agent button overrides {target:"agent",when?,title?,subtitle?,size?,subtitleSize?,color?,subtitleColor?}. when connected, disconnected or always. title up to 60 characters, subtitle up to 100 or empty. size 12..32, subtitleSize 10..24. Use separate fields for two lines.',
-    'Example {"title":"Rain watch","place":"home","blocks":[],"options":{"alerts":[{"metric":"nextRain","op":">=","value":40,"text":"Pack an umbrella"}],"ui":[{"target":"agent","when":"connected","title":"Sky lab","size":24,"subtitle":"Ask about weather","subtitleSize":12}]}}'
+
   ].join('\n');
   const valid=(s,n)=>typeof s==='string'&&!!s.trim()&&Array.from(s).length<=n&&!/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(s);
   const integer=(n,a,b)=>Number.isInteger(n)&&n>=a&&n<=b;
@@ -110,17 +110,8 @@
     document.getElementById('effective').textContent=summary.join(' · ');
     return true;
   }
-  const examples=[
-    {ask:'Use Celsius and a 24-hour clock. Put the week first and show an umbrella reminder when the chance of rain in the next eight hours is at least 40%.',
-     tool:{title:'Rain watch',place:'home',options:{units:'C',clock:'24h',order:['daily','current','hourly'],
-       alerts:[{metric:'nextRain',op:'>=',value:40,text:'Pack an umbrella',color:'#9FD9FF'}]},
-       blocks:[{type:'meter',label:'Rain in the next eight hours',expr:'nextRain',max:100,when:'ready'},
-         {type:'button',label:'Refresh forecast',action:'refresh',args:{}}]}},
-    {ask:'Show temperature, rain and wind on the main screen, drop the hourly strip, and make the connected button say Sky lab over Ask about weather.',
-     tool:{title:'A simpler forecast',place:'home',options:{showHourly:false,dashboard:['rain','wind','feels'],ui:[
-       {target:'agent',when:'connected',title:'Sky lab',subtitle:'Ask about weather',size:23,subtitleSize:12}]},blocks:[]}}
-  ];
-  Workshop.setup({name:host.name(),places:{home:'Weather tools'},metrics,options,examples,apply,merge,check,guide,connection,preview,
+
+  Workshop.setup({name:host.name(),places:{home:'Weather tools'},metrics,options,apply,merge,check,guide,connection,preview,
     read:()=>JSON.parse(host.read()),actions:{
       forecast:{label:'Return to forecast',run:()=>host.close()},
       refresh:{label:'Refresh local forecast',run:()=>host.action('refresh')},

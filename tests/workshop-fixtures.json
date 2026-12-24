@@ -1,0 +1,188 @@
+{
+  "Scorekeeper": {
+    "place": "home",
+    "title": "Scorekeeper",
+    "blocks": [
+      {
+        "type": "program",
+        "key": "game",
+        "init": {
+          "left": "Blue",
+          "right": "Gold",
+          "rounds": [],
+          "editing": false
+        },
+        "view": [
+          {
+            "type": "check",
+            "key": "editing",
+            "label": "Rename teams"
+          },
+          {
+            "type": "group",
+            "show": "$editing",
+            "view": [
+              {
+                "type": "input",
+                "label": "Team A",
+                "key": "left"
+              },
+              {
+                "type": "input",
+                "label": "Team B",
+                "key": "right"
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "size": 23,
+            "text": [
+              "cat",
+              "$left",
+              "  ",
+              [
+                "len",
+                [
+                  "filter",
+                  "$rounds",
+                  [
+                    "=",
+                    "$item",
+                    1
+                  ]
+                ]
+              ],
+              "  ·  ",
+              [
+                "len",
+                [
+                  "filter",
+                  "$rounds",
+                  [
+                    "=",
+                    "$item",
+                    -1
+                  ]
+                ]
+              ],
+              "  ",
+              "$right"
+            ]
+          },
+          {
+            "type": "text",
+            "text": [
+              "if",
+              [
+                "=",
+                [
+                  "sum",
+                  "$rounds"
+                ],
+                0
+              ],
+              "Tie",
+              [
+                "cat",
+                [
+                  "if",
+                  [
+                    ">",
+                    [
+                      "sum",
+                      "$rounds"
+                    ],
+                    0
+                  ],
+                  "$left",
+                  "$right"
+                ],
+                " leads"
+              ]
+            ]
+          },
+          {
+            "type": "row",
+            "view": [
+              {
+                "type": "button",
+                "label": [
+                  "cat",
+                  "+1 ",
+                  "$left"
+                ],
+                "set": {
+                  "rounds": [
+                    "append",
+                    "$rounds",
+                    1
+                  ]
+                }
+              },
+              {
+                "type": "button",
+                "label": [
+                  "cat",
+                  "+1 ",
+                  "$right"
+                ],
+                "set": {
+                  "rounds": [
+                    "append",
+                    "$rounds",
+                    -1
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "label": "Undo round",
+            "show": [
+              "len",
+              "$rounds"
+            ],
+            "set": {
+              "rounds": [
+                "slice",
+                "$rounds",
+                0,
+                -1
+              ]
+            }
+          },
+          {
+            "type": "each",
+            "items": [
+              "slice",
+              "$rounds",
+              -5,
+              400
+            ],
+            "view": [
+              {
+                "type": "text",
+                "text": [
+                  "cat",
+                  "• ",
+                  [
+                    "if",
+                    [
+                      "=",
+                      "$item",
+                      1
+                    ],
+                    "$left",
+                    "$right"
+                  ]
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

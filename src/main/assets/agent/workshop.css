@@ -17,16 +17,14 @@
 #ws-dialog .ws-head{padding:14px 16px;background:var(--ws-tint);border-bottom:1px solid var(--ws-edge);font-size:20px;position:sticky;top:0;z-index:2}
 #ws-dialog .ws-head button{font-size:14px}
 #ws-dialog .ws-kicker{font:700 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1.3px;color:var(--ws-accent)}
-#ws-dialog .ws-body,#ws-visual,#ws-net,#ws-examples,#ws-proposal,#ws-preview,#ws-restore{padding:16px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
-#ws-net,#ws-examples,#ws-proposal,#ws-preview,#ws-restore{padding:0;gap:10px}
+#ws-dialog .ws-body,#ws-visual,#ws-net,#ws-proposal,#ws-preview,#ws-restore{padding:16px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#ws-net,#ws-proposal,#ws-preview,#ws-restore{padding:0;gap:10px}
 #ws-dialog p,#ws-dialog .ws-action,#ws-dialog small,#ws-status{font:14px/1.46 system-ui,sans-serif;color:var(--ws-sub);margin:0}
 #ws-account-box,#ws-source{border:1px solid var(--ws-edge);padding:11px 12px;border-radius:var(--ws-r)}
 #ws-dialog summary{font-weight:700;cursor:pointer;color:var(--ws-accent)}
 #ws-dialog details[open] summary{margin-bottom:10px}
 #ws-dialog #ws-json{font:13px/1.4 ui-monospace,monospace;margin-bottom:10px}
 #ws-dialog #ws-target{font-size:18px;font-weight:bold;color:var(--ws-fg);margin:0}
-#ws-dialog #ws-examples button{display:grid;grid-template-columns:1fr;text-align:left;background:var(--ws-tint);gap:4px;padding:12px}
-#ws-examples span{font:14px/1.4 system-ui,sans-serif;color:var(--ws-sub)}
 #ws-dialog .ws-sub{font-size:17px;border-top:1px solid var(--ws-edge);padding-top:10px}
 #ws-dialog .ws-line{flex-wrap:wrap}
 .ws-line>:is(small,span,strong,input:not([type=checkbox])){flex:1 1 80px;min-width:0}
