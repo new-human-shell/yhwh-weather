@@ -48,3 +48,9 @@ account secrets and saved program values stay out of the model prompt.
 The sign-in flow uses an Android foreground service during browser approval.
 Check Usage settings for credit spending and app limits before manually
 retrying a request that reached its plan limit.
+
+## Tools from chat
+
+A tool can include a JavaScript function body in a `plugin` block. It gets a copy of its own saved data and the current event. It returns rows for the app to draw. Running code in a short-lived worker keeps it away from the page, Android bridge and account credentials. The app checks the first view before saving. Bad code leaves the old tool in place. Changes to app settings go through the app's own checks.
+
+Choose a tool's location button to request approximate location, or its file button to pick a text file to read or save. Sharing opens the system chooser. Only use tools you trust with the data you give them. Use history to restore older tools. Restoring a tool cannot take back a file sent or saved outside the app. Adding a new Android capability that the app does not yet expose requires a new build.

@@ -283,7 +283,7 @@ final class PlanProtocol {
                 JSONObject event=new JSONObject(value);
                 String type=event.optString("type");
                 if(type.equals("response.output_text.delta"))text.append(event.optString("delta"));
-                if(text.length()>16000)throw new Notice("The reply was too long. Try asking for a smaller change.");
+                if(text.length()>66000)throw new Notice("The reply was too long. Try asking for a smaller change.");
                 if(type.equals("response.completed")){
                     if(text.length()==0)throw new Notice("No suggestion returned. Try another model.");
                     JSONObject response=event.optJSONObject("response");
@@ -318,8 +318,8 @@ final class PlanProtocol {
     static String toolRequest(String model,JSONObject data)throws Exception{
         String rules=data.getString("instructions");
         String message=data.getString("input");
-        if(model.length()>150||rules.isEmpty()||rules.length()>32000||
-           message.isEmpty()||message.length()>24000)throw new Notice("Try a shorter request.");
+        if(model.length()>150||rules.isEmpty()||rules.length()>49000||
+           message.isEmpty()||message.length()>74000)throw new Notice("Try a shorter request.");
         return new JSONObject().put("model",model).put("instructions",rules)
             .put("input",new JSONArray().put(new JSONObject().put("role","user").put("content",message)))
             .put("store",false).put("stream",true).toString();

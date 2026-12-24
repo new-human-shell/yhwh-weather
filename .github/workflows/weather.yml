@@ -26,7 +26,7 @@ jobs:
           cp build/outputs/apk/release/*-release-unsigned.apk weather-unsigned.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt2" dump badging weather-unsigned.apk > badging.txt
-          grep -F "package: name='com.thedynamiclinker.yhwh.weather.agent' versionCode='13' versionName='2.2.1'" badging.txt
+          grep -F "package: name='com.thedynamiclinker.yhwh.weather.agent' versionCode='14' versionName='2.3.0'" badging.txt
           grep -Fx "application-label:'YHWH Weather'" badging.txt
           grep -F "launchable-activity: name='com.thedynamiclinker.yhwh.weather.WeatherActivity'" badging.txt
           "$tools/zipalign" -c 4 weather-unsigned.apk
