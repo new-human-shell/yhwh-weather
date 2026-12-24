@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
@@ -37,6 +38,7 @@ import android.database.Cursor;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -201,6 +203,25 @@ public final class NativeCapabilities implements AutoCloseable {
                         obj("authority",CalendarContract.AUTHORITY,"paths","calendars, events, attendees, reminders, instances/when/<startMs>/<endMs>","permission",Manifest.permission.READ_CALENDAR))),
                 "customIntents","Reverse-domain actions owned by a visible exported third-party handler; no private system action, component, URI grant, file, content or credential URL.",
                 "sensors",hardware,"maxDocumentBytes",MAX_BYTES).toString();
+    }
+
+    /** Open the suite installer from the packaged workshop's App updates button. */
+    @JavascriptInterface public void openSuiteUpdates(){
+        owner.runOnUiThread(()->{
+            if(!localPage())return;
+            Intent updates=new Intent().setComponent(new ComponentName(
+                    "org.rootenterprise.yhwhmobile","org.yhwh.updates.SuiteUpdatesActivity"));
+            try {
+                owner.startActivity(updates);
+            } catch(ActivityNotFoundException | SecurityException missingInstaller) {
+                try {
+                    owner.startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://ld0.org/yhwh/android/mobile/")));
+                } catch(ActivityNotFoundException | SecurityException missingBrowser) {
+                    Toast.makeText(owner,"Unable to open app updates.",Toast.LENGTH_LONG).show();
+                }
+            }
+        });
     }
 
     /** Direct bridge is bound only to the app's own LocalAssets view, never to a generated page. */
