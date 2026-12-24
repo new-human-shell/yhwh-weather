@@ -177,7 +177,7 @@ public final class NativeCapabilities implements AutoCloseable {
             hardware.put(obj("type",s.getType(),"name",s.getName(),"stringType",s.getStringType()));
         }
         JSONArray ops=new JSONArray();
-        for(String name:new String[]{"permission","sensor","location","intent","resolveIntent","query","insertRow","updateRow","readDocument","writeDocument"})ops.put(name);
+        for(String name:new String[]{"permission","sensor","location","intent","resolveIntent","query","insertRow","updateRow","readDocument","writeDocument","inspectSurface"})ops.put(name);
         ops.put("serviceCatalog");ops.put("service");
         if(web!=null)ops.put("page");
         JSONObject args=obj("serviceCatalog","service: one of services; returns its public method signatures on this device",
@@ -190,6 +190,7 @@ public final class NativeCapabilities implements AutoCloseable {
                 "query","visible exported content:// provider URI, projection:1-16 column names, where?:[{column,op:eq|ne|gt|ge|lt|le|contains,value}], orderBy?:{column,descending}, limit?:1-100; returns columns/rows/truncated",
                 "insertRow","uri, values: typed field object; returns inserted uri after user review",
                 "updateRow","single-record uri, values: typed field object; returns changed count after user review",
+                "inspectSurface","Visible app structure without private field values.",
                 "readDocument","mime?, encoding?:utf8|base64; selected document returns name, mime, text or base64, bytes",
                 "writeDocument","name, mime?, text or base64; Android asks where to save",
                 "page","featureId, title, html; opens the private feature page");
