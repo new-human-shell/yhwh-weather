@@ -1,4 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Weather tool</title></head><body><script>
 'use strict';
@@ -33,7 +34,24 @@ function loadFeature(event) {
     set(target,key,value){if(key in target)return false;target.setItem(key,value);return true;},
     deleteProperty(target,key){target.removeItem(key);return true;}
   }),configurable:true});
-  document.open(); document.write(event.data.html); document.close();
+  // Retain this frame's Window and the storage adapter. Replacing the
+  // document with document.open() can reinstall the browser's opaque-origin
+  // storage accessor before the first button handler runs.
+  const page = new DOMParser().parseFromString(event.data.html, 'text/html');
+  for (const attr of page.documentElement.attributes)
+    document.documentElement.setAttribute(attr.name, attr.value);
+  for (const attr of page.body.attributes)
+    document.body.setAttribute(attr.name, attr.value);
+  document.head.append(...Array.from(page.head.childNodes, n => document.importNode(n, true)));
+  document.body.replaceChildren(...Array.from(page.body.childNodes, n => document.importNode(n, true)));
+  // Scripts parsed by DOMParser are inert. Run the page's inline scripts
+  // in document order, inside this sandbox and after its DOM is available.
+  for (const old of Array.from(document.querySelectorAll('script'))) {
+    const script = document.createElement('script');
+    for (const attr of old.attributes) script.setAttribute(attr.name, attr.value);
+    script.textContent = old.textContent;
+    old.replaceWith(script);
+  }
 }
 window.addEventListener('message', loadFeature);
 </script></body></html>

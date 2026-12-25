@@ -52,5 +52,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view ios-build >/dev/null || gh release create ios-build --target "$GITHUB_SHA" --title "iOS device build" --notes "Unsigned iPhone and iPad build for personal or family signing."
+          gh release view ios-build >/dev/null || gh release create ios-build --target master --title "iOS device build" --notes "Unsigned iPhone and iPad build for personal or family signing."
           gh release upload ios-build ios/yhwh-weather-unsigned.ipa --clobber

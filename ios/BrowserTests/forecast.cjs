@@ -22,7 +22,8 @@ async function main() {
   try {
     const page = await browser.newPage({viewport:{width:393, height:852}});
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => { errors.push(error.message); console.error('Page error', error.message); });
+    page.on('console', entry => { if (entry.type() === 'error') console.error('Browser error', entry.text()); });
     await page.addInitScript(() => {
       // Some embedded browsers append a POSIX variant to a valid language tag.
       Object.defineProperty(navigator, 'language', {value:'en-US@posix'});
