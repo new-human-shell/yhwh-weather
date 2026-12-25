@@ -57,7 +57,7 @@ final class ForecastController: UIViewController, WKScriptMessageHandler, WKNavi
         let u = action.request.url
         if action.targetFrame?.isMainFrame == true && u?.standardizedFileURL == index.standardizedFileURL {
             decisionHandler(.allow)
-        } else if action.targetFrame?.isMainFrame == false && ["about","blob"].contains(u?.scheme ?? "") {
+        } else if action.targetFrame?.isMainFrame == false && (["about","blob"].contains(u?.scheme ?? "") || u?.standardizedFileURL == index.deletingLastPathComponent().appendingPathComponent("feature.html").standardizedFileURL) {
             decisionHandler(.allow)
         } else {
             if action.navigationType == .linkActivated, u?.absoluteString == "https://open-meteo.com/", let target = u {
@@ -75,7 +75,7 @@ final class ForecastController: UIViewController, WKScriptMessageHandler, WKNavi
             guard let id = b["id"] as? Int else { return }
             if locationRequest != nil { finishLocation(nil) }
             locationRequest = id
-            timeout = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in self?.finishLocation(nil) }
+            timeout = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in Task { @MainActor in self?.finishLocation(nil) } }
             if locator.authorizationStatus == .notDetermined { locator.requestWhenInUseAuthorization() }
             else { requestPosition() }
         case "plan":
@@ -125,7 +125,7 @@ final class ForecastController: UIViewController, WKScriptMessageHandler, WKNavi
         let lat = (loc.coordinate.latitude * 100).rounded()/100, lon = (loc.coordinate.longitude * 100).rounded()/100
         let fallback: [String: Any] = ["name":"Current location", "latitude":lat, "longitude":lon]
         timeout?.invalidate()
-        timeout = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in self?.finishLocation(fallback) }
+        timeout = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in Task { @MainActor in self?.finishLocation(fallback) } }
         geocoder.reverseGeocodeLocation(CLLocation(latitude: lat, longitude: lon)) { [weak self] marks, _ in
             guard let self = self, self.locationRequest == id else { return }
             var result = fallback

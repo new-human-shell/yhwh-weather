@@ -210,7 +210,8 @@ const WeatherApp = (() => {
       save('surface',rules);surface=rules;render();return true;}catch{return false;}},
     request(token,raw){
       let ok=false;try{const request=JSON.parse(raw);if(request.op==='page'&&typeof request.html==='string'&&request.html.length<=48000){
-        const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.title=request.title||'Feature';frame.srcdoc=request.html;
+        const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.title=request.title||'Feature';frame.addEventListener('load',()=>frame.contentWindow?.postMessage({html:request.html},'*'),{once:true});
+        frame.src='feature.html';
         const dlg=el('feature');dlg.querySelector('iframe')?.remove();dlg.append(frame);dlg.showModal();ok=true;
       }}catch{}
       queueMicrotask(()=>window.dispatchEvent(new CustomEvent('native-capability',{detail:{token,ok,error:ok?undefined:{message:'Unavailable on iOS'}}})));

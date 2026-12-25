@@ -1,7 +1,6 @@
 """Assemble iOS and Safari resources from the Android workshop and artwork."""
 import hashlib
 import json
-import re
 import shutil
 import sys
 from pathlib import Path

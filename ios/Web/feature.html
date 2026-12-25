@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Weather tool</title></head><body><script>
+'use strict';
+// This document is served only inside a sandbox without allow-same-origin.
+// Receive the installed page once from the owning frame. The feature gets no
+// access to the app document, its storage, or its native message handlers.
+function loadFeature(event) {
+  if (window.parent === window || event.source !== window.parent ||
+      typeof event.data?.html !== 'string' || event.data.html.length > 48000) return;
+  window.removeEventListener('message', loadFeature);
+  document.open(); document.write(event.data.html); document.close();
+}
+window.addEventListener('message', loadFeature);
+</script></body></html>

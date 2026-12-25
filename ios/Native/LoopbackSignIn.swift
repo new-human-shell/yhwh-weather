@@ -47,34 +47,38 @@ extension Data {
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
             server.stateUpdateHandler = { [weak self, weak presenter] status in
-                guard let self = self, self.continuation != nil else { return }
-                switch status {
-                case .ready:
-                    guard let port = server.port, let presenter = presenter, presenter.viewIfLoaded?.window != nil else {
-                        self.cancel(); return
+                Task { @MainActor in
+                    guard let self = self, self.continuation != nil else { return }
+                    switch status {
+                    case .ready:
+                        guard let port = server.port, let presenter = presenter, presenter.viewIfLoaded?.window != nil else {
+                            self.cancel(); return
+                        }
+                        self.redirect = "http://127.0.0.1:\(port.rawValue)/auth/callback"
+                        var fields = query
+                        fields["redirect_uri"] = self.redirect
+                        fields["state"] = self.state; fields["nonce"] = self.nonce
+                        fields["code_challenge_method"] = "S256"; fields["code_challenge"] = self.challenge
+                        var parts = URLComponents(string: "https://auth.openai.com/api/accounts/authorize")!
+                        parts.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
+                        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+                        guard let url = parts.url else { self.cancel(); return }
+                        let browser = SFSafariViewController(url: url)
+                        browser.delegate = self; self.sheet = browser
+                        presenter.present(browser, animated: true)
+                    case .failed: self.finish(.failure(PlanFailure("Could not start the local sign-in callback.")))
+                    default: break
                     }
-                    self.redirect = "http://127.0.0.1:\(port.rawValue)/auth/callback"
-                    var fields = query
-                    fields["redirect_uri"] = self.redirect
-                    fields["state"] = self.state; fields["nonce"] = self.nonce
-                    fields["code_challenge_method"] = "S256"; fields["code_challenge"] = self.challenge
-                    var parts = URLComponents(string: "https://auth.openai.com/api/accounts/authorize")!
-                    parts.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
-                    parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-                    guard let url = parts.url else { self.cancel(); return }
-                    let browser = SFSafariViewController(url: url)
-                    browser.delegate = self; self.sheet = browser
-                    presenter.present(browser, animated: true)
-                case .failed: self.finish(.failure(PlanFailure("Could not start the local sign-in callback.")))
-                default: break
                 }
             }
             server.newConnectionHandler = { [weak self] socket in
-                guard let self = self, self.sockets.count < 8 else { socket.cancel(); return }
-                let key = UUID()
-                self.sockets[key] = socket
-                socket.start(queue: .main)
-                self.read(socket, id: key, header: Data())
+                Task { @MainActor in
+                    guard let self = self, self.sockets.count < 8 else { socket.cancel(); return }
+                    let key = UUID()
+                    self.sockets[key] = socket
+                    socket.start(queue: .main)
+                    self.read(socket, id: key, header: Data())
+                }
             }
             server.start(queue: .main)
             timeout = Task {
@@ -86,39 +90,43 @@ extension Data {
 
     private func read(_ socket: NWConnection, id: UUID, header: Data) {
         socket.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] part, _, done, error in
-            guard let self = self else { socket.cancel(); return }
-            var data = header
-            if let part = part { data.append(part) }
-            guard error == nil, data.count <= 16384 else {
-                self.sockets.removeValue(forKey: id); socket.cancel(); return
-            }
-            if let text = String(data: data, encoding: .utf8), let end = text.range(of: "\r\n\r\n") {
-                let lines = text[..<end.lowerBound].components(separatedBy: "\r\n")
-                let first = (lines.first ?? "").components(separatedBy: " ")
-                let host = "127.0.0.1:\(self.listener?.port?.rawValue ?? 0)"
-                var callback: [String: String]?
-                if first.count == 3, first[0] == "GET", first[2].hasPrefix("HTTP/1."),
-                   lines.dropFirst().filter({ $0.lowercased().hasPrefix("host:") }).map({ $0.dropFirst(5).trimmingCharacters(in: .whitespaces) }) == [host],
-                   first[1].hasPrefix("/auth/callback?"),
-                   let parts = URLComponents(string: first[1]), parts.path == "/auth/callback" {
-                    var values: [String: String] = [:]
-                    var valid = true
-                    for item in parts.queryItems ?? [] {
-                        guard values[item.name] == nil, let v = item.value else { valid = false; break }
-                        values[item.name] = v
-                    }
-                    if valid, values["state"] == self.state,
-                       values["iss"] == nil || values["iss"] == "https://auth.openai.com" { callback = values }
+            Task { @MainActor in
+                guard let self = self else { socket.cancel(); return }
+                var data = header
+                if let part = part { data.append(part) }
+                guard error == nil, data.count <= 16384 else {
+                    self.sockets.removeValue(forKey: id); socket.cancel(); return
                 }
-                let page = callback == nil ? "Unrecognized return." : "You can return to the app."
-                let response = "HTTP/1.1 " + (callback == nil ? "400 Bad Request" : "200 OK") + "\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\n\r\n" + page
-                socket.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                if let text = String(data: data, encoding: .utf8), let end = text.range(of: "\r\n\r\n") {
+                    let lines = text[..<end.lowerBound].components(separatedBy: "\r\n")
+                    let first = (lines.first ?? "").components(separatedBy: " ")
+                    let host = "127.0.0.1:\(self.listener?.port?.rawValue ?? 0)"
+                    var callback: [String: String]?
+                    if first.count == 3, first[0] == "GET", first[2].hasPrefix("HTTP/1."),
+                       lines.dropFirst().filter({ $0.lowercased().hasPrefix("host:") }).map({ $0.dropFirst(5).trimmingCharacters(in: .whitespaces) }) == [host],
+                       first[1].hasPrefix("/auth/callback?"),
+                       let parts = URLComponents(string: first[1]), parts.path == "/auth/callback" {
+                        var values: [String: String] = [:]
+                        var valid = true
+                        for item in parts.queryItems ?? [] {
+                            guard values[item.name] == nil, let v = item.value else { valid = false; break }
+                            values[item.name] = v
+                        }
+                        if valid, values["state"] == self.state,
+                           values["iss"] == nil || values["iss"] == "https://auth.openai.com" { callback = values }
+                    }
+                    let page = callback == nil ? "Unrecognized return." : "You can return to the app."
+                    let response = "HTTP/1.1 " + (callback == nil ? "400 Bad Request" : "200 OK") + "\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\n\r\n" + page
+                    socket.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                        Task { @MainActor in
+                            self.sockets.removeValue(forKey: id); socket.cancel()
+                            if let callback = callback { self.finish(.success(callback)) }
+                        }
+                    })
+                } else if done {
                     self.sockets.removeValue(forKey: id); socket.cancel()
-                    if let callback = callback { self.finish(.success(callback)) }
-                })
-            } else if done {
-                self.sockets.removeValue(forKey: id); socket.cancel()
-            } else { self.read(socket, id: id, header: data) }
+                } else { self.read(socket, id: id, header: data) }
+            }
         }
     }
 
