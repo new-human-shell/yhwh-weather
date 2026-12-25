@@ -1,0 +1,13 @@
+'use strict';
+const byId=id=>document.getElementById(id);
+byId('agent-done').onclick=WeatherApp.closeTools;
+byId('agent-connect').onclick=()=>Workshop.open();
+byId('search-form').onsubmit=WeatherApp.search;
+byId('dismiss-city').onclick=WeatherApp.closeCity;
+byId('close-feature').onclick=()=>byId('feature').close();
+byId('feature').addEventListener('close',()=>byId('feature').querySelector('iframe')?.remove());
+window.addEventListener('plan-result',e=>WeatherApp.connection(!!e.detail?.accounts?.[e.detail.selected]?.connected));
+WeatherApp.render();
+WeatherApp.resume();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!byId('forecast').hidden&&!byId('city').open)WeatherApp.resume();});
+if(location.protocol==='https:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});

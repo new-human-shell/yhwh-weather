@@ -1,0 +1,44 @@
+name: YHWHWeather
+options:
+  deploymentTarget: {iOS: "16.0"}
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.3.4"
+targets:
+  YHWHWeather:
+    type: application
+    platform: iOS
+    sources:
+      - Native
+      - Assets.xcassets
+      - path: Forecast
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.ld0.yhwh-weather
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: YHWH Weather
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.weather
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Use your approximate location for the local forecast.
+        INFOPLIST_KEY_NSLocationDefaultAccuracyReduced: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  WeatherUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{target: YHWHWeather}]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: org.ld0.yhwh-weather.uitests
+schemes:
+  YHWHWeather:
+    build:
+      targets: {YHWHWeather: all}
+    test:
+      targets: [WeatherUITests]

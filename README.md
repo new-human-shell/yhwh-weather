@@ -54,3 +54,9 @@ retrying a request that reached its plan limit.
 A tool can include a JavaScript function body in a `plugin` block. It gets a copy of its own saved data and the current event. It returns rows for the app to draw. Running code in a short-lived worker keeps it away from the page, Android bridge and account credentials. The app checks the first view before saving. Bad code leaves the old tool in place. Changes to app settings go through the app's own checks.
 
 Choose a tool's location button to request approximate location, or its file button to pick a text file to read or save. Sharing opens the system chooser. Only use tools you trust with the data you give them. Use history to restore older tools. Restoring a tool cannot take back a file sent or saved outside the app. Adding a new Android capability that the app does not yet expose requires a new build.
+
+### iPhone and iPad
+
+The iOS app uses the Android agent workshop and the same Open-Meteo fields, local cache, forecast settings, alerts, tools, and snippet format. It uses Core Location while open and stores its ChatGPT authorization in the device Keychain. The Safari version uses the same forecast and local workshop. ChatGPT account connection and the native file picker are available in the iOS app. Feature pages run in isolated frames. Android service calls are specific to Android.
+
+On macOS, run `python3 ios/tools/prepare.py ios/Forecast`, then `cd ios && xcodegen generate && open YHWHWeather.xcodeproj`. Select a signing team to run on a phone. The Weather iOS workflow runs the interface tests and exports the unsigned device IPA. For Safari, serve the generated Forecast directory over HTTPS.

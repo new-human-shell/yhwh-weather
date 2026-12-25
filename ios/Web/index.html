@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17131c">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://geocoding-api.open-meteo.com https://api.open-meteo.com; worker-src 'self' blob:; frame-src blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="apple-touch-icon" href="icon-180.png"><link rel="manifest" href="app.webmanifest">
+<link rel="stylesheet" href="agent/base.css"><link rel="stylesheet" href="agent/workshop.css"><link rel="stylesheet" href="weather.css">
+<title>YHWH Weather</title></head><body>
+<main id="forecast" aria-label="Forecast"></main>
+<main id="agent-home" hidden>
+<header><span id="app-name">YHWH Weather</span><button id="agent-done">Forecast</button></header>
+<h1>Weather tools</h1><div id="applied" role="status"></div><p id="effective"></p>
+<div data-workshop="home"></div><button id="agent-connect">Connect agent</button>
+</main>
+<dialog id="city"><form id="search-form"><h2>Choose a city</h2><label for="query">City or postal code</label>
+<input type="search" id="query" name="city" enterkeyhint="search" required minlength="2"><button>Search</button></form>
+<p id="search-status" role="status"></p><div id="results"></div><button id="dismiss-city">Cancel</button></dialog>
+<dialog id="feature"><button id="close-feature">Done</button></dialog>
+<script src="weather.js"></script><script src="agent/workshop.js"></script><script src="agent/native-agent.js"></script><script src="launch.js"></script>
+</body></html>

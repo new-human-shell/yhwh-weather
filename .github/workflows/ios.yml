@@ -1,0 +1,43 @@
+name: Weather iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['ios/**', 'src/main/assets/agent/**', 'src/main/res/drawable/**', '.github/workflows/ios.yml']
+permissions: {contents: write}
+concurrency: {group: weather-ios-release, cancel-in-progress: false}
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Prepare weather and workshop resources
+        run: |
+          python3 ios/tools/prepare.py ios/Forecast
+          command -v xcodegen || brew install xcodegen
+          cd ios && xcodegen generate
+      - name: Test forecast controls on iPhone
+        working-directory: ios
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in reversed(list(json.load(sys.stdin)["devices"].values())) for d in ds if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl privacy "$device" revoke location org.ld0.yhwh-weather || true
+          xcodebuild -project YHWHWeather.xcodeproj -scheme YHWHWeather -destination "id=$device" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/weather-tests" test
+      - name: Build unsigned device IPA
+        working-directory: ios
+        run: |
+          xcodebuild -project YHWHWeather.xcodeproj -scheme YHWHWeather -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/YHWHWeather.app Payload/
+          ditto -c -k --keepParent Payload yhwh-weather-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with: {name: yhwh-weather-unsigned, path: ios/yhwh-weather-unsigned.ipa}
+      - name: Publish verified device build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ios-build >/dev/null || gh release create ios-build --target "$GITHUB_SHA" --title "iOS device build" --notes "Unsigned iPhone and iPad build for personal or family signing."
+          gh release upload ios-build ios/yhwh-weather-unsigned.ipa --clobber
