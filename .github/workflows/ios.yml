@@ -5,7 +5,7 @@ on:
     branches: [master]
     paths: ['ios/**', 'src/main/assets/agent/**', 'src/main/res/drawable/**', '.github/workflows/ios.yml']
 permissions: {contents: write}
-concurrency: {group: weather-ios-release, cancel-in-progress: false}
+concurrency: {group: weather-ios-release, cancel-in-progress: true}
 jobs:
   build:
     runs-on: macos-15
@@ -23,9 +23,10 @@ jobs:
         run: |
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in reversed(list(json.load(sys.stdin)["devices"].values())) for d in ds if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$device" || true
+          xcodebuild -project YHWHWeather.xcodeproj -scheme YHWHWeather -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/sim" build-for-testing
           xcrun simctl bootstatus "$device" -b
           xcrun simctl privacy "$device" revoke location org.ld0.yhwh-weather || true
-          xcodebuild -project YHWHWeather.xcodeproj -scheme YHWHWeather -destination "id=$device" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/weather-tests" test
+          xcodebuild -project YHWHWeather.xcodeproj -scheme YHWHWeather -destination "id=$device" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/sim" -resultBundlePath "$RUNNER_TEMP/weather-tests" test-without-building
       - name: Build unsigned device IPA
         working-directory: ios
         run: |

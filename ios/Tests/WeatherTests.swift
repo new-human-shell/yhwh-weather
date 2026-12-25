@@ -8,12 +8,12 @@ final class WeatherTests: XCTestCase {
         if locationPrompt.waitForExistence(timeout: 4), locationPrompt.buttons["Don’t Allow"].exists {
             locationPrompt.buttons["Don’t Allow"].tap()
         }
-        let units = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Switch to'")).first
+        let units = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Switch to'")).firstMatch
         XCTAssertTrue(units.waitForExistence(timeout: 25))
         let original = units.label
         units.tap()
         XCTAssertNotEqual(original, units.label)
-        let city = app.buttons.matching(NSPredicate(format: "label == 'Choose a city' OR label == 'Change city'")).first
+        let city = app.buttons.matching(NSPredicate(format: "label == 'Choose a city' OR label == 'Change city'")).firstMatch
         city.tap()
         XCTAssertTrue(app.buttons["Search"].waitForExistence(timeout: 5))
         app.buttons["Cancel"].tap()
