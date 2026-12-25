@@ -6,6 +6,14 @@
 <link rel="apple-touch-icon" href="icon-180.png"><link rel="manifest" href="app.webmanifest">
 <link rel="stylesheet" href="agent/base.css"><link rel="stylesheet" href="agent/workshop.css"><link rel="stylesheet" href="weather.css">
 <title>YHWH Weather</title></head><body>
+<svg class="mark-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<linearGradient id="cloud-fill" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#dcecff"/><stop offset="1" stop-color="#7699c7"/></linearGradient>
+<linearGradient id="fire-fill" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#ffae9f"/><stop offset="1" stop-color="#ef394c"/></linearGradient>
+<symbol id="mark-cloud" viewBox="0 0 100 100"><path fill="url(#cloud-fill)" d="M23 77C5 77 4 53 22 50C23 39 34 33 43 36C51 15 82 19 84 45C101 53 96 77 79 77Z"/></symbol>
+<symbol id="mark-fire" viewBox="0 0 100 100"><path fill="url(#fire-fill)" d="M56 10C52 28 78 33 80 57C84 75 72 87 55 89C34 93 19 83 19 64C19 52 26 46 31 37C29 58 44 53 44 42C43 31 51 20 56 10Z"/><path fill="#ffddd2" d="M56 50C57 62 66 64 65 73C64 87 43 89 41 75C40 66 51 61 56 50Z"/></symbol>
+<symbol id="mark-cold" viewBox="0 0 100 100"><text x="50" y="63" fill="var(--frost)" text-anchor="middle" font-family="monospace" font-size="37" font-weight="bold">©LD</text></symbol>
+<symbol id="mark-clear" viewBox="0 0 100 100"><circle cx="50" cy="50" r="24" fill="var(--accent)"/><path fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" d="M50 9v8 M50 83v8 M9 50h8 M83 50h8 M21 21l6 6 M73 73l6 6 M21 79l6-6 M73 27l6-6" /></symbol>
+</defs></svg>
 <main id="forecast" aria-label="Forecast"></main>
 <main id="agent-home" hidden>
 <header><span id="app-name">YHWH Weather</span><button id="agent-done">Forecast</button></header>

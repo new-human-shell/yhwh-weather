@@ -27,9 +27,16 @@ const WeatherApp = (() => {
   const snow = new Set([71,73,75,77,85,86]);
   function condition(code, c) {
     const kind = snow.has(code) ? 'cold' : code >= 45 ? 'cloud' : c <= 0 ? 'cold' : c >= 30 ? 'fire' : [2,3].includes(code) ? 'cloud' : 'clear';
-    const marks = {cold:'©LD',cloud:'☁',fire:'🔥',clear:'☀'};
     const descriptions = {0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Fog',51:'Drizzle',53:'Drizzle',55:'Drizzle',56:'Freezing rain',57:'Freezing rain',66:'Freezing rain',67:'Freezing rain',61:'Rain',63:'Rain',65:'Heavy rain',80:'Showers',81:'Showers',82:'Showers',95:'Thunderstorms',96:'Thunderstorms',97:'Thunderstorms',99:'Thunderstorms'};
-    return {kind, glyph:marks[kind], description:snow.has(code)?'Snow':descriptions[code] || 'Conditions unavailable'};
+    return {kind, description:snow.has(code)?'Snow':descriptions[code] || 'Conditions unavailable'};
+  }
+  function drawMark(parent, cond) {
+    const icon = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    icon.setAttribute('viewBox','0 0 100 100');
+    icon.setAttribute('class','weather-mark '+cond.kind);
+    icon.setAttribute('role','img');icon.setAttribute('aria-label',cond.description);
+    const use = document.createElementNS(icon.namespaceURI,'use');
+    use.setAttribute('href','#mark-'+cond.kind);icon.append(use);parent.append(icon);
   }
   const unitF = () => read('fahrenheit',null) ?? (profile.units === 'F' || ((!profile.units || profile.units === 'system') && new Intl.Locale(navigator.language).maximize().region === 'US'));
   const units = () => { save('fahrenheit', !unitF()); render(); };
@@ -60,7 +67,7 @@ const WeatherApp = (() => {
     sky.style.setProperty('--sky', {cold:'#1c3142',fire:'#531d29',clear:'#342637',cloud:'#213752'}[cond.kind]);
     node(sky,'div',temp(c.temperature_2m),'hero-temp');
     const line=node(sky,'div',null,'condition');
-    node(line,'span',cond.glyph,'glyph').setAttribute('aria-hidden','true');node(line,'span',cond.description);
+    drawMark(line,cond);node(line,'span',cond.description);
     const detail=node(box,'div',null,'details'), m=fields();
     if(profile.showNote!==false)node(detail,'div',{cloud:'Abe. I left the cloud on.',cold:'Abe. I put the world in the ©LD drawer.',fire:'Abe. I may have set it to broil.',clear:'Abe. I’m leaving the big light on.'}[cond.kind],'note');
     if(profile.showMetrics!==false){
@@ -83,7 +90,7 @@ const WeatherApp = (() => {
     for(const i of indices){
       const cell=node(strip,'div',null,'hour'), cond=condition(h.weather_code[i],h.temperature_2m[i]);
       node(cell,'small',time(h.time[i],{hour:'numeric'}));
-      node(cell,'span',cond.glyph,'glyph').setAttribute('aria-label',cond.description);
+      drawMark(cell,cond);
       node(cell,'div',temp(h.temperature_2m[i]));node(cell,'small',percent(h.precipitation_probability[i]),'rain');
     }
   }
@@ -96,7 +103,7 @@ const WeatherApp = (() => {
     d.time.slice(0,count).forEach((day,i)=>{
       const row=node(rows,'tr'), cond=condition(d.weather_code[i],d.temperature_2m_max[i]);
       node(row,'td',day===data.current.time.slice(0,10)?'Today':time(day,{weekday:'short'}));
-      node(row,'td',cond.glyph,'glyph').setAttribute('aria-label',cond.description);
+      drawMark(node(row,'td'),cond);
       node(row,'td',percent(d.precipitation_probability_max[i]),'rain');
       node(row,'td',temp(d.temperature_2m_min[i]),'low');node(row,'td',temp(d.temperature_2m_max[i]),'high');
     });

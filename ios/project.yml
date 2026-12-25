@@ -36,6 +36,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: org.ld0.yhwh-weather.uitests
+        TEST_TARGET_NAME: YHWHWeather
 schemes:
   YHWHWeather:
     build:
