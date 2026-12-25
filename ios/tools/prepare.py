@@ -19,8 +19,9 @@ workshop = dest / 'agent/workshop.js'
 js = workshop.read_text()
 start = js.index("    'The page supports normal WebView")
 end = js.index("    'For a widget embedded", start)
-js = js[:start] + "    'Feature pages on iOS run isolated from the host, without native APIs. Use plugin or program state for saved data. Use options for native forecast changes.',\n" + js[end:]
-workshop.write_text(js.replace('Android could not apply these interface changes.', 'Could not apply these interface changes.'))
+js = js[:start] + "    'Feature pages on iOS run isolated from the host, without native APIs. Each page has private localStorage for up to 100,000 characters and 512 keys. Plugin and program blocks also retain state. Use options for native forecast changes.',\n" + js[end:]
+js = js.replace('Android could not apply these interface changes.', 'Could not apply these interface changes.')
+workshop.write_text('\n'.join(line.rstrip() for line in js.split('\n')))
 xml = ET.parse(root / 'src/main/res/drawable/mountain_horizon.xml').getroot()
 a = '{http://schemas.android.com/apk/res/android}'
 svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 128">']

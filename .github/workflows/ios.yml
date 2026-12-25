@@ -5,7 +5,7 @@ on:
     branches: [master]
     paths: ['ios/**', 'src/main/assets/agent/**', 'src/main/res/drawable/**', '.github/workflows/ios.yml']
 permissions: {contents: write}
-concurrency: {group: weather-ios-release, cancel-in-progress: true}
+concurrency: {group: weather-ios-release, cancel-in-progress: false}
 jobs:
   build:
     runs-on: macos-15
@@ -18,6 +18,10 @@ jobs:
           python3 ios/tools/prepare.py ios/Forecast
           command -v xcodegen || brew install xcodegen
           cd ios && xcodegen generate
+      - name: Verify saved agent changes and isolated feature pages
+        run: |
+          npm install --prefix "$RUNNER_TEMP/weather-ui" playwright-core@1.56.1
+          NODE_PATH="$RUNNER_TEMP/weather-ui/node_modules" CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node ios/BrowserTests/forecast.cjs
       - name: Test forecast controls on iPhone
         working-directory: ios
         run: |
@@ -27,6 +31,14 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcrun simctl privacy "$device" revoke location org.ld0.yhwh-weather || true
           xcodebuild -project YHWHWeather.xcodeproj -scheme YHWHWeather -destination "id=$device" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/sim" -resultBundlePath "$RUNNER_TEMP/weather-tests" test-without-building
+      - name: Collect simulator diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weather-simulator-diagnostics
+          path: ${{ runner.temp }}/weather-tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Build unsigned device IPA
         working-directory: ios
         run: |

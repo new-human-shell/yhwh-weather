@@ -38,7 +38,11 @@ const WeatherApp = (() => {
     const use = document.createElementNS(icon.namespaceURI,'use');
     use.setAttribute('href','#mark-'+cond.kind);icon.append(use);parent.append(icon);
   }
-  const unitF = () => read('fahrenheit',null) ?? (profile.units === 'F' || ((!profile.units || profile.units === 'system') && new Intl.Locale(navigator.language).maximize().region === 'US'));
+  const defaultRegion = (() => {
+    try { return new Intl.Locale(new Intl.DateTimeFormat().resolvedOptions().locale).maximize().region; }
+    catch { return ''; }
+  })();
+  const unitF = () => read('fahrenheit',null) ?? (profile.units === 'F' || ((!profile.units || profile.units === 'system') && defaultRegion === 'US'));
   const units = () => { save('fahrenheit', !unitF()); render(); };
   const temp = n => Number.isFinite(n) ? Math.round(unitF() ? n * 1.8 + 32 : n) + '°' : '—';
   const percent = n => Number.isFinite(n) ? n + '%' : '—';
@@ -217,7 +221,17 @@ const WeatherApp = (() => {
       save('surface',rules);surface=rules;render();return true;}catch{return false;}},
     request(token,raw){
       let ok=false;try{const request=JSON.parse(raw);if(request.op==='page'&&typeof request.html==='string'&&request.html.length<=48000){
-        const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.title=request.title||'Feature';frame.addEventListener('load',()=>frame.contentWindow?.postMessage({html:request.html},'*'),{once:true});
+        const key='feature.'+String(request.featureId || '').slice(0,150);
+        const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.title=request.title||'Feature';
+        const channel=new MessageChannel();
+        channel.port1.onmessage=event=>{
+          const entries=event.data;
+          if(!Array.isArray(entries)||entries.length>512||!entries.every(e=>Array.isArray(e)&&e.length===2&&e.every(v=>typeof v==='string')))return;
+          if(JSON.stringify(entries).length<=100000)save(key,entries);
+        };
+        const dialog=el('feature');
+        dialog.addEventListener('close',()=>setTimeout(()=>channel.port1.close(),0),{once:true});
+        frame.addEventListener('load',()=>frame.contentWindow?.postMessage({html:request.html,entries:read(key,[])},'*',[channel.port2]),{once:true});
         frame.src='feature.html';
         const dlg=el('feature');dlg.querySelector('iframe')?.remove();dlg.append(frame);dlg.showModal();ok=true;
       }}catch{}

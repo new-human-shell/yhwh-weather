@@ -9,6 +9,30 @@ function loadFeature(event) {
   if (window.parent === window || event.source !== window.parent ||
       typeof event.data?.html !== 'string' || event.data.html.length > 48000) return;
   window.removeEventListener('message', loadFeature);
+  const port=event.ports[0];
+  if(!port)return;
+  const entries=new Map(event.data.entries);
+  function change(edit) {
+    const next=new Map(entries);edit(next);
+    const snapshot=Array.from(next);
+    if(next.size>512||JSON.stringify(snapshot).length>100000)
+      throw new DOMException('This feature has reached its storage limit.','QuotaExceededError');
+    entries.clear();for(const [key,value] of next)entries.set(key,value);
+    port.postMessage(snapshot);
+  }
+  const storage={
+    get length(){return entries.size;},
+    key(i){return Array.from(entries.keys())[i]??null;},
+    getItem(key){return entries.get(String(key))??null;},
+    setItem(key,value){change(map=>map.set(String(key),String(value)));},
+    removeItem(key){change(map=>map.delete(String(key)));},
+    clear(){change(map=>map.clear());}
+  };
+  Object.defineProperty(window,'localStorage',{value:new Proxy(storage,{
+    get(target,key){return key in target?Reflect.get(target,key):target.getItem(key)??undefined;},
+    set(target,key,value){if(key in target)return false;target.setItem(key,value);return true;},
+    deleteProperty(target,key){target.removeItem(key);return true;}
+  }),configurable:true});
   document.open(); document.write(event.data.html); document.close();
 }
 window.addEventListener('message', loadFeature);
